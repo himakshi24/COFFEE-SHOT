@@ -76,6 +76,16 @@
 .event-card-rating { border-top: 1px solid var(--events-line); color: var(--events-ink); font-size: 11px; font-weight: 700; margin-top: 17px; padding-top: 14px; }
 .event-card-rating span { color: #e9a52d; }
 .event-card-content .event-book-button { margin-top: 19px; width: 100%; }
+.event-gallery-button { background: transparent; border: 1px solid var(--events-tomato); border-radius: 4px; color: var(--events-tomato); cursor: pointer; font: 700 10px 'DM Sans', sans-serif; letter-spacing: .07em; margin-top: 16px; padding: 10px 12px; text-transform: uppercase; width: 100%; }
+.event-gallery-button:hover { background: var(--events-tomato); color: #fff; }
+.event-gallery-overlay { align-items: center; background: rgba(32, 34, 30, .74); display: flex; inset: 0; justify-content: center; padding: 20px; position: fixed; z-index: 1000; }
+.event-gallery-dialog { background: var(--events-paper); border-radius: 8px; max-height: 90vh; max-width: 1000px; overflow-y: auto; padding: clamp(20px, 4vw, 36px); width: 100%; }
+.event-gallery-heading { align-items: start; display: flex; gap: 20px; justify-content: space-between; margin-bottom: 22px; }
+.event-gallery-heading h2 { font-family: 'Playfair Display', Georgia, serif; font-size: clamp(27px, 4vw, 40px); font-weight: 500; margin: 0; }
+.event-gallery-heading button { background: transparent; border: 0; color: var(--events-muted); cursor: pointer; font-size: 30px; line-height: 1; }
+.event-gallery-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.event-gallery-grid img { aspect-ratio: 1; border-radius: 5px; height: 100%; object-fit: cover; width: 100%; }
+.event-gallery-error { color: #b53b2f; }
 .recent-events-section { border-top: 1px solid var(--events-line); padding-top: 68px; }
 .events-section-heading .launch-event-button { margin: 0; }
 

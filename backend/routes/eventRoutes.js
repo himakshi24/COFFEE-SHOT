@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const Event = require('../models/Event');
+const EventPhoto = require('../models/EventPhoto');
 const EventReview = require('../models/EventReview');
 const { protect, adminOnly } = require('../middleware/authMiddleware');
 
@@ -40,11 +41,41 @@ const { protect, adminOnly } = require('../middleware/authMiddleware');
  *     responses:
  *       201:
  *         description: Event created
+ * /api/events/{eventId}/photos:
+ *   get:
+ *     summary: Get photo IDs for an approved event gallery
+ *     parameters:
+ *       - in: path
+ *         name: eventId
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: List of approved event photos
+ * /api/events/{eventId}/photos/{photoId}:
+ *   get:
+ *     summary: Get an approved event photo
+ *     parameters:
+ *       - in: path
+ *         name: eventId
+ *         required: true
+ *         schema:
+ *           type: string
+ *       - in: path
+ *         name: photoId
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Event photo image
  */
 router.get('/', async (req, res) => {
   try {
-    const [events, reviewStats] = await Promise.all([
-      Event.find().sort({ date: 1 }),
+    const events = await Event.find().sort({ date: 1 });
+    const eventIds = events.map((event) => event._id);
+    const [reviewStats, photoStats] = await Promise.all([
       EventReview.aggregate([
         {
           $group: {
@@ -53,6 +84,10 @@ router.get('/', async (req, res) => {
             reviewCount: { $sum: 1 },
           },
         },
+      ]),
+      EventPhoto.aggregate([
+        { $match: { eventId: { $in: eventIds } } },
+        { $group: { _id: '$eventId', photoCount: { $sum: 1 } } },
       ]),
     ]);
 
@@ -63,6 +98,10 @@ router.get('/', async (req, res) => {
       };
       return acc;
     }, {});
+    const photoCountMap = photoStats.reduce((acc, stat) => {
+      acc[String(stat._id)] = stat.photoCount;
+      return acc;
+    }, {});
 
     const eventData = events.map((event) => {
       const eventObject = event.toObject();
@@ -70,6 +109,7 @@ router.get('/', async (req, res) => {
 
       return {
         ...eventObject,
+        photoCount: photoCountMap[String(event._id)] || 0,
         rating: stats.rating,
         reviewCount: stats.reviewCount,
       };
@@ -78,6 +118,43 @@ router.get('/', async (req, res) => {
     res.status(200).json({ success: true, data: eventData });
   } catch (error) {
     res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.get('/:eventId/photos', async (req, res) => {
+  try {
+    const event = await Event.findById(req.params.eventId);
+    if (!event) {
+      return res.status(404).json({ success: false, message: 'Event not found.' });
+    }
+
+    const photos = await EventPhoto.find({ eventId: event._id }).select('_id');
+    res.status(200).json({
+      success: true,
+      data: photos.map((photo) => ({ id: photo._id })),
+    });
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+router.get('/:eventId/photos/:photoId', async (req, res) => {
+  try {
+    const event = await Event.findById(req.params.eventId);
+    if (!event) {
+      return res.status(404).json({ success: false, message: 'Event not found.' });
+    }
+
+    const photo = await EventPhoto.findOne({ _id: req.params.photoId, eventId: event._id });
+    if (!photo) {
+      return res.status(404).json({ success: false, message: 'Event photo not found.' });
+    }
+
+    res.set('Content-Type', photo.contentType);
+    res.set('Cache-Control', 'public, max-age=86400');
+    res.send(photo.data);
+  } catch (error) {
+    res.status(400).json({ success: false, message: error.message });
   }
 });
 

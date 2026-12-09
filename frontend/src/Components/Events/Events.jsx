@@ -119,7 +119,7 @@ export const eventPageData = {
   ],
 }
 
-const EventCard = ({ event, previous = false, onBookEvent }) => (
+const EventCard = ({ event, previous = false, onBookEvent, onViewGallery }) => (
   <article className="event-card">
     <div className="event-card-image-wrap">
       <img src={event.image} alt={event.name} className="event-card-image" />
@@ -130,6 +130,7 @@ const EventCard = ({ event, previous = false, onBookEvent }) => (
       <div className="event-card-detail"><span aria-hidden="true">◷</span><span>{event.date} · {event.time}</span></div>
       <div className="event-card-detail"><span aria-hidden="true">⌖</span><span>{event.location}</span></div>
       {event.rating && <div className="event-card-rating"><span aria-hidden="true">★</span> {event.rating} attendee rating</div>}
+      {event.photoCount > 0 && <button className="event-gallery-button" type="button" onClick={() => onViewGallery(event)}>View gallery ({event.photoCount})</button>}
       {!previous && <button className="event-book-button" type="button" onClick={() => onBookEvent(event)}>Book now <span aria-hidden="true">↗</span></button>}
     </div>
   </article>
@@ -153,6 +154,10 @@ const Events = () => {
   const [reviewRating, setReviewRating] = useState(5)
   const [editingReviewId, setEditingReviewId] = useState(null)
   const [upcomingEventList, setUpcomingEventList] = useState(recentEvents)
+  const [galleryEvent, setGalleryEvent] = useState(null)
+  const [galleryPhotos, setGalleryPhotos] = useState([])
+  const [galleryLoading, setGalleryLoading] = useState(false)
+  const [galleryError, setGalleryError] = useState('')
   const currentUser = useMemo(() => {
     try {
       return JSON.parse(localStorage.getItem('user') || 'null')
@@ -249,6 +254,29 @@ const Events = () => {
   }, [fetchEventReviews])
 
   const currentContest = contests[activeSlide]
+
+  const viewEventGallery = async (eventItem) => {
+    setGalleryEvent(eventItem)
+    setGalleryPhotos([])
+    setGalleryError('')
+    setGalleryLoading(true)
+
+    try {
+      const eventId = eventItem._id || eventItem.id
+      const response = await fetch(`${API_URL}/events/${eventId}/photos`)
+      const data = await response.json()
+
+      if (!response.ok || !data.success || !Array.isArray(data.data)) {
+        throw new Error(data.message || 'Unable to load event photos.')
+      }
+
+      setGalleryPhotos(data.data)
+    } catch (error) {
+      setGalleryError(error.message)
+    } finally {
+      setGalleryLoading(false)
+    }
+  }
 
   const getAuthHeaders = useCallback(() => {
     const token = localStorage.getItem('token')
@@ -415,7 +443,7 @@ const Events = () => {
 
       <section className="events-section" aria-labelledby="previous-events-title">
         <div className="events-section-heading"><div><p className="events-eyebrow">Memories from the table</p><h2 id="previous-events-title">Previous contests</h2></div><span>Swipe to explore →</span></div>
-        <div className="events-card-track">{pastEvents.map((event) => <EventCard event={event} previous key={event.id} onBookEvent={handleBookEvent} />)}</div>
+        <div className="events-card-track">{pastEvents.map((event) => <EventCard event={event} previous key={event.id} onBookEvent={handleBookEvent} onViewGallery={viewEventGallery} />)}</div>
         <div className="event-review-area">
           <div className="event-review-heading"><div><p className="events-eyebrow">Share your event experience</p><h3>Ratings &amp; reviews</h3></div><span>{eventReviews.length} customer reviews</span></div>
           <div className="event-review-layout">
@@ -453,7 +481,7 @@ const Events = () => {
           <div><p className="events-eyebrow">Happening soon</p><h2 id="recent-events-title">Recent events</h2></div>
           <Link className="launch-event-button" to="/launch">Launch an event request <span aria-hidden="true">↗</span></Link>
         </div>
-        <div className="events-card-track">{upcomingEventList.map((event) => <EventCard event={event} key={event.id} onBookEvent={handleBookEvent} />)}</div>
+        <div className="events-card-track">{upcomingEventList.map((event) => <EventCard event={event} key={event.id} onBookEvent={handleBookEvent} onViewGallery={viewEventGallery} />)}</div>
         <div className="host-request-area" aria-labelledby="host-requests-title">
           <div className="event-review-heading">
             <div><p className="events-eyebrow">Host view</p><h3 id="host-requests-title">Your event requests</h3></div>
@@ -472,6 +500,29 @@ const Events = () => {
           </div>
         </div>
       </section>
+      {galleryEvent && (
+        <div className="event-gallery-overlay">
+          <section className="event-gallery-dialog" role="dialog" aria-modal="true" aria-labelledby="event-gallery-title">
+            <div className="event-gallery-heading">
+              <h2 id="event-gallery-title">{galleryEvent.name} gallery</h2>
+              <button type="button" aria-label="Close event gallery" onClick={() => setGalleryEvent(null)}>×</button>
+            </div>
+            {galleryLoading && <p role="status">Loading event photos…</p>}
+            {galleryError && <p className="event-gallery-error" role="alert">{galleryError}</p>}
+            {!galleryLoading && !galleryError && (
+              <div className="event-gallery-grid">
+                {galleryPhotos.map((photo, index) => (
+                  <img
+                    key={photo.id}
+                    src={`${API_URL}/events/${galleryEvent._id || galleryEvent.id}/photos/${photo.id}`}
+                    alt={`${galleryEvent.name}, gallery item ${index + 1}`}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </main>
   )
 }

@@ -64,7 +64,7 @@ const LoginSignup = () => {
         localStorage.setItem('user', JSON.stringify(data.user))
       }
 
-      navigate('/')
+      navigate(data.user?.role === 'admin' ? '/admin/menu' : '/')
     } catch (err) {
       window.alert(err.message || 'Something went wrong. Please try again later.')
     } finally {

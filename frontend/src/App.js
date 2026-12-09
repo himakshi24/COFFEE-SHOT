@@ -10,6 +10,7 @@ import OffersPage from './Pages/OffersPage';
 import DescriptionPage from './Pages/DescriptionPage';
 import EventsPage from './Pages/EventsPage';
 import LaunchPage from './Pages/LaunchPage';
+import AdminMenuPage from './Pages/AdminMenuPage';
 
 function AppLayout() {
   const { pathname } = useLocation();
@@ -25,6 +26,7 @@ function AppLayout() {
       <Routes>
         <Route path='/' element={<Home />} />
         <Route path='menu' element={<MenuPage />} />
+        <Route path='admin/menu' element={<AdminMenuPage />} />
         <Route path='offers' element={<OffersPage />} />
         <Route path='description' element={<DescriptionPage />} />
         <Route path='events' element={<EventsPage />} />

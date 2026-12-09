@@ -102,28 +102,53 @@
 
 @media (max-width: 760px) {
     .navbar {
-        flex-wrap: wrap;
-        gap: 18px;
-        justify-content: center;
-        padding-bottom: 18px;
-        padding-top: 14px;
+        display: grid;
+        gap: 10px 12px;
+        grid-template-areas:
+            "brand login"
+            "menu menu";
+        grid-template-columns: minmax(0, 1fr) auto;
+        justify-content: stretch;
+        min-height: 0;
+        padding: 10px clamp(14px, 4vw, 30px) 12px;
     }
 
     .nav-logo {
-        width: 100%;
-        justify-content: center;
+        grid-area: brand;
+        gap: 8px;
+        justify-content: flex-start;
+        min-width: 0;
+    }
+
+    .nav-logo img {
+        height: 40px;
+        width: 40px;
+    }
+
+    .nav-logo p {
+        font-size: clamp(15px, 4.7vw, 20px);
+        white-space: nowrap;
     }
 
     .nav-menu {
-        gap: 18px;
-        order: 3;
-        width: 100%;
+        border-top: 1px solid #eaded2;
+        gap: clamp(10px, 3.8vw, 22px);
+        grid-area: menu;
         justify-content: center;
+        order: 0;
+        padding-top: 10px;
+        width: 100%;
     }
 
     .nav-login-cart {
-        justify-content: center;
-        order: 2;
-        width: 100%;
+        grid-area: login;
+        justify-content: flex-end;
+        order: 0;
+        width: auto;
+    }
+
+    .nav-login-cart button {
+        min-width: 88px;
+        padding: 11px 12px;
     }
 }

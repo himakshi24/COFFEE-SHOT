@@ -3,13 +3,18 @@ import { Link, useNavigate } from 'react-router-dom'
 import './Menu.css'
 
 const API_URL = process.env.REACT_APP_API_URL || 'https://coffee-shot-production.up.railway.app/api'
+const mockBannerOffer = {
+  title: 'A little coffee. A better pause.',
+  detail: 'A preview of the good things waiting at Coffee Shot.',
+  offer: 'Menu banner mockup',
+  image: '/menu-banner-mock.svg',
+  isMockBanner: true,
+}
 
 export let menuItems = []
 
-const categories = ['All', 'Pizza', 'Maggie', 'Fries', 'Beverage', 'Mocktails', 'Sandwich']
-
 const MenuCard = ({ item }) => (
-  <Link className="menu-card-link" to="/description" aria-label={`View ${item.name} details`}>
+  <Link className="menu-card-link" to={`/description?itemId=${encodeURIComponent(item.id)}`} aria-label={`View ${item.name} details`}>
     <article className="menu-card">
       <div className="menu-card-image-wrap">
         <img className="menu-card-image" src={item.image} alt={item.name} />
@@ -44,7 +49,11 @@ const Menu = () => {
   const [priceFilter, setPriceFilter] = useState('all')
   const [collectionFilter, setCollectionFilter] = useState('all')
   const [menuList, setMenuList] = useState([])
-  const [offers, setOffers] = useState([])
+  const [offers, setOffers] = useState([mockBannerOffer])
+  const menuCategories = useMemo(() => [
+    'All',
+    ...new Set(menuList.map((item) => item.category).filter(Boolean)),
+  ], [menuList])
 
   useEffect(() => {
     const fetchMenuData = async () => {
@@ -57,36 +66,41 @@ const Menu = () => {
         const menuData = await menuResponse.json()
         const offerData = await offerResponse.json()
 
-        const normalizedMenuItems = Array.isArray(menuData?.data) ? menuData.data.map((item) => ({
-          id: item._id || item.id,
-          name: item.name,
-          category: item.category || 'Menu',
-          description: item.description,
-          price: `₹${Number(item.price || 0)}`,
-          time: item.time || '15 min',
-          rating: String(item.rating || '4.5'),
-          image: item.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=900&q=85',
-          recommended: Boolean(item.recommended),
-          filters: {
-            vegetarian: item.vegetarian ?? true,
-            offer: item.offer || 'deal-of-the-day',
-            collection: item.collection || 'new-to-you',
-          },
-        })) : []
+        const normalizedMenuItems = Array.isArray(menuData?.data) ? menuData.data
+          .filter((item) => item.isAvailable !== false)
+          .map((item) => ({
+            id: item._id || item.id,
+            name: item.name,
+            category: item.category || 'Menu',
+            description: item.description,
+            price: `₹${Number(item.price || 0)}`,
+            time: item.time || '15 min',
+            rating: String(item.rating || '4.5'),
+            image: item.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=900&q=85',
+            recommended: Boolean(item.recommended),
+            filters: {
+              vegetarian: item.vegetarian ?? true,
+              offer: item.offer || 'deal-of-the-day',
+              collection: item.collection || 'new-to-you',
+            },
+          })) : []
 
         menuItems = normalizedMenuItems
         setMenuList(normalizedMenuItems)
-        setOffers(Array.isArray(offerData?.data) && offerData.data.length ? offerData.data.map((offer) => ({
+        const normalizedOffers = Array.isArray(offerData?.data) ? offerData.data.map((offer) => ({
           title: offer.title,
           detail: offer.description,
           offer: offer.discountPercent ? `${offer.discountPercent}% off` : 'Special offer',
-          image: offer.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=1500&q=85',
-        })) : [])
+          image: offer.hasBannerPhoto
+            ? `${API_URL}/offers/${offer._id}/banner-photo?v=${offer.bannerPhotoVersion}`
+            : offer.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=1500&q=85',
+        })) : []
+        setOffers(normalizedOffers.length ? normalizedOffers : [mockBannerOffer])
       } catch (error) {
         console.error('Failed to load menu data:', error)
         menuItems = []
         setMenuList([])
-        setOffers([])
+        setOffers([mockBannerOffer])
       }
     }
 
@@ -94,7 +108,7 @@ const Menu = () => {
   }, [])
 
   useEffect(() => {
-    if (!offers.length) return undefined
+    if (offers.length < 2) return undefined
 
     const timer = window.setInterval(() => {
       setActiveOffer((current) => (current + 1) % offers.length)
@@ -112,7 +126,7 @@ const Menu = () => {
       const matchesOffer = offerFilter === 'all' || item.filters.offer === offerFilter
       const matchesPrice = priceFilter === 'all' || Number(item.price.slice(1)) < Number(priceFilter)
       const matchesCollection = collectionFilter === 'all' || item.filters.collection === collectionFilter
-      const itemTime = Number(item.time)
+      const itemTime = Number.parseFloat(String(item.time))
       const matchesTime = timeRange === 'all' || (() => {
         const [minimum, maximum] = timeRange.split('-').map(Number)
         return itemTime >= minimum && itemTime <= maximum
@@ -124,7 +138,7 @@ const Menu = () => {
       if (sortBy === 'price-low') return Number(firstItem.price.slice(1)) - Number(secondItem.price.slice(1))
       if (sortBy === 'price-high') return Number(secondItem.price.slice(1)) - Number(firstItem.price.slice(1))
       if (sortBy === 'rating-desc') return Number(secondItem.rating) - Number(firstItem.rating)
-      return firstItem.id - secondItem.id
+      return String(firstItem.id).localeCompare(String(secondItem.id))
     })
   }, [activeCategory, collectionFilter, offerFilter, menuList, priceFilter, ratingFilter, searchTerm, sortBy, timeRange, vegetarianOnly])
 
@@ -161,9 +175,10 @@ const Menu = () => {
 
       {offers.length > 0 && (
         <section className="offer-slider" id="cafe-offers" aria-label="Cafe offers">
-          <div className="offer-slide" style={{ backgroundImage: `linear-gradient(90deg, rgba(32, 34, 30, .76), rgba(32, 34, 30, .12)), url(${offers[activeOffer].image})` }}>
+          <div className={`offer-slide ${offers[activeOffer].isMockBanner ? 'is-mock' : ''}`}>
+            <img className="offer-slide-image" src={offers[activeOffer].image} alt="" aria-hidden="true" />
             <div className="offer-copy">
-              <p className="menu-eyebrow">Today at Coffee Shot</p>
+              <p className="menu-eyebrow">{offers[activeOffer].isMockBanner ? 'Banner preview' : 'Today at Coffee Shot'}</p>
               <h2>{offers[activeOffer].title}</h2>
               <p>{offers[activeOffer].detail}</p>
               <strong>{offers[activeOffer].offer}</strong>
@@ -193,7 +208,7 @@ const Menu = () => {
 
         <div className="category-tools">
           <div className="category-slider" aria-label="Menu categories">
-            {categories.map((category) => (
+            {menuCategories.map((category) => (
               <button key={category} className={activeCategory === category ? 'is-active' : ''} type="button" onClick={() => setActiveCategory(category)}>{category}</button>
             ))}
           </div>

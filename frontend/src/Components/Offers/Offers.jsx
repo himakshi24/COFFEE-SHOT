@@ -4,22 +4,26 @@ import './Offers.css'
 
 const API_URL = process.env.REACT_APP_API_URL || 'https://coffee-shot-production.up.railway.app/api'
 
-const normalizeMenuItem = (item) => ({
-  id: item._id || item.id,
-  photo: item.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=900&q=85',
-  name: item.name,
-  description: item.description,
-  price: `₹${Number(item.price || 0)}`,
-  rating: String(item.rating || '4.5'),
-  serveTime: item.time || '15 min',
-  recommended: Boolean(item.recommended),
-  offerType: item.offer || 'deal-of-the-day',
-  offerLabel: item.offer === 'buy-one-get-one' ? 'Buy 1 Get 1 Free' : 'Daily Deal',
-  dailyDeal: item.offer === 'deal-of-the-day',
-})
+const normalizeMenuItem = (item) => {
+  const offerType = item.offer || 'deal-of-the-day'
+
+  return {
+    id: item._id || item.id,
+    photo: item.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=900&q=85',
+    name: item.name,
+    description: item.description,
+    price: `₹${Number(item.price || 0)}`,
+    rating: String(item.rating || '4.5'),
+    serveTime: item.time || '15 min',
+    recommended: Boolean(item.recommended),
+    offerType,
+    offerLabel: offerType === 'buy-one-get-one' ? 'Buy 1 Get 1 Free' : 'Daily Deal',
+    dailyDeal: offerType === 'deal-of-the-day',
+  }
+}
 
 const OfferCard = ({ item }) => (
-  <Link className="offer-card-link" to="/description" aria-label={`View ${item.name} offer details`}>
+  <Link className="offer-card-link" to={`/description?itemId=${encodeURIComponent(item.id)}`} aria-label={`View ${item.name} offer details`}>
     <article className="offer-card">
       <div className="offer-card-image-wrap">
         <img src={item.photo} alt={item.name} className="offer-card-image" />
@@ -55,7 +59,9 @@ const Offers = () => {
         const response = await fetch(`${API_URL}/menu`)
         const data = await response.json()
 
-        const normalized = Array.isArray(data?.data) ? data.data.map(normalizeMenuItem) : []
+        const normalized = Array.isArray(data?.data)
+          ? data.data.filter((item) => item.isAvailable !== false).map(normalizeMenuItem)
+          : []
         setOfferItems(normalized)
       } catch (error) {
         console.error('Failed to load offers:', error)
@@ -77,16 +83,18 @@ const Offers = () => {
         <p className="description-lead">Try something new, find your next favorite, and make today’s coffee pause a little more delicious.</p>
       </section>
 
-      <section className="description-section" aria-labelledby="try-deals-title">
-        <div className="description-section-heading">
-          <div>
-            <p className="description-eyebrow">Recommended for you</p>
-            <h2 id="try-deals-title">Try New Deals</h2>
+      {tryNewDeals.length > 0 && (
+        <section className="description-section" aria-labelledby="try-deals-title">
+          <div className="description-section-heading">
+            <div>
+              <p className="description-eyebrow">Recommended for you</p>
+              <h2 id="try-deals-title">Try New Deals</h2>
+            </div>
+            <span className="description-scroll-hint">Swipe to explore →</span>
           </div>
-          <span className="description-scroll-hint">Swipe to explore →</span>
-        </div>
-        <OfferSlider items={tryNewDeals} />
-      </section>
+          <OfferSlider items={tryNewDeals} />
+        </section>
+      )}
 
       <section className="description-section daily-deals-section" aria-labelledby="daily-deals-title">
         <div className="description-section-heading">

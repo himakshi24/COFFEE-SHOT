@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import './Description.css'
 
 const API_URL = process.env.REACT_APP_API_URL || 'https://coffee-shot-production.up.railway.app/api'
@@ -23,6 +24,41 @@ const normalizeMenuItem = (item) => ({
 })
 
 const getPriceValue = (price) => Number(String(price).replace(/[^0-9.]/g, ''))
+const getServingTimeInMinutes = (time) => {
+  const minutes = Number.parseFloat(String(time))
+  return Number.isFinite(minutes) ? minutes : 15
+}
+const formatTimer = (seconds) => {
+  const minutes = Math.floor(seconds / 60)
+  const remainingSeconds = seconds % 60
+  return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`
+}
+
+const getSavedCartItems = () => {
+  try {
+    const savedItems = JSON.parse(window.sessionStorage.getItem('coffeeShotCart') || '[]')
+    return Array.isArray(savedItems) ? savedItems : []
+  } catch (error) {
+    console.error('Failed to restore cart:', error)
+    return []
+  }
+}
+
+const getSavedOrderTimerEnd = () => {
+  try {
+    const savedEndAt = window.sessionStorage.getItem('coffeeShotOrderTimerEndAt')
+    if (savedEndAt === null) return null
+
+    const endAt = Number(savedEndAt)
+    if (Number.isFinite(endAt) && endAt > 0) return endAt
+
+    console.error('Saved order timer is invalid.')
+    return null
+  } catch (error) {
+    console.error('Failed to restore order timer:', error)
+    return null
+  }
+}
 
 const StarRating = ({ value, onChange, label }) => (
   <div className="description-stars" aria-label={label}>
@@ -41,6 +77,8 @@ const StarRating = ({ value, onChange, label }) => (
 )
 
 const Description = () => {
+  const [searchParams] = useSearchParams()
+  const itemId = searchParams.get('itemId')
   const [menuList, setMenuList] = useState([])
   const [descriptionItem, setDescriptionItem] = useState(null)
   const [reviews, setReviews] = useState([])
@@ -48,9 +86,10 @@ const Description = () => {
   const [reviewMessage, setReviewMessage] = useState('')
   const [reviewRating, setReviewRating] = useState(5)
   const [editingReviewId, setEditingReviewId] = useState(null)
-  const [cartItems, setCartItems] = useState([])
+  const [cartItems, setCartItems] = useState(getSavedCartItems)
   const [shareMessage, setShareMessage] = useState('')
-  const [orderPlaced, setOrderPlaced] = useState(false)
+  const [orderTimerEndsAt, setOrderTimerEndsAt] = useState(getSavedOrderTimerEnd)
+  const [timerNow, setTimerNow] = useState(() => Date.now())
   const currentUser = React.useMemo(() => {
     try {
       return JSON.parse(localStorage.getItem('user') || 'null')
@@ -110,11 +149,14 @@ const Description = () => {
         const response = await fetch(`${API_URL}/menu`)
         const data = await response.json()
 
-        const normalized = Array.isArray(data?.data) ? data.data.map(normalizeMenuItem) : []
+        const normalized = Array.isArray(data?.data)
+          ? data.data.filter((item) => item.isAvailable !== false).map(normalizeMenuItem)
+          : []
         setMenuList(normalized)
 
-        const itemId = new URLSearchParams(window.location.search).get('itemId')
-        const selectedItem = normalized.find((item) => String(item.id) === String(itemId)) || normalized[0] || null
+        const selectedItem = itemId
+          ? normalized.find((item) => String(item.id) === itemId) || null
+          : normalized[0] || null
         setDescriptionItem(selectedItem)
       } catch (error) {
         console.error('Failed to load menu item:', error)
@@ -124,7 +166,7 @@ const Description = () => {
     }
 
     fetchMenuData()
-  }, [])
+  }, [itemId])
 
   useEffect(() => {
     if (!descriptionItem?.id) {
@@ -134,6 +176,38 @@ const Description = () => {
 
     fetchMenuReviews(String(descriptionItem.id))
   }, [descriptionItem?.id, fetchMenuReviews])
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem('coffeeShotCart', JSON.stringify(cartItems))
+    } catch (error) {
+      console.error('Failed to save cart:', error)
+    }
+  }, [cartItems])
+
+  useEffect(() => {
+    try {
+      if (orderTimerEndsAt === null) {
+        window.sessionStorage.removeItem('coffeeShotOrderTimerEndAt')
+      } else {
+        window.sessionStorage.setItem('coffeeShotOrderTimerEndAt', String(orderTimerEndsAt))
+      }
+    } catch (error) {
+      console.error('Failed to save order timer:', error)
+    }
+  }, [orderTimerEndsAt])
+
+  useEffect(() => {
+    if (orderTimerEndsAt === null) return undefined
+
+    const timer = window.setInterval(() => {
+      const now = Date.now()
+      setTimerNow(now)
+      if (now >= orderTimerEndsAt) window.clearInterval(timer)
+    }, 1000)
+
+    return () => window.clearInterval(timer)
+  }, [orderTimerEndsAt])
 
   const averageRating = reviews.length
     ? (reviews.reduce((total, review) => total + review.rating, 0) / reviews.length).toFixed(1)
@@ -159,6 +233,17 @@ const Description = () => {
 
   const cartTotal = cartItems.reduce((total, item) => total + getPriceValue(item.price) * item.quantity, 0)
   const cartCount = cartItems.reduce((total, item) => total + item.quantity, 0)
+  const cartServingTime = cartItems.reduce(
+    (total, item) => total + getServingTimeInMinutes(item.time) * item.quantity,
+    0
+  )
+  const remainingServingSeconds = orderTimerEndsAt === null
+    ? 0
+    : Math.max(0, Math.ceil((orderTimerEndsAt - timerNow) / 1000))
+
+  const showCart = () => {
+    document.getElementById('description-cart')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   const placeOrder = async () => {
     if (!cartItems.length) return
@@ -188,12 +273,16 @@ const Description = () => {
         throw new Error(data.message || 'Unable to place the order.')
       }
 
-      setOrderPlaced(true)
+      const now = Date.now()
+      const currentTimerEnd = orderTimerEndsAt && orderTimerEndsAt > now
+        ? orderTimerEndsAt
+        : now
+      setTimerNow(now)
+      setOrderTimerEndsAt(currentTimerEnd + cartServingTime * 60 * 1000)
       setCartItems([])
       return data
     } catch (error) {
       console.error('Failed to place order:', error)
-      setOrderPlaced(false)
       window.alert(error.message || 'Unable to place the order.')
       return null
     }
@@ -340,11 +429,12 @@ const Description = () => {
       </section>
 
       {cartItems.length > 0 && (
-        <section className="description-cart" aria-labelledby="cart-title">
+        <section className="description-cart" id="description-cart" aria-labelledby="cart-title">
           <div className="description-cart-heading">
             <div>
               <p className="description-eyebrow">Your table order</p>
               <h2 id="cart-title">Cart <span>{cartCount} item{cartCount === 1 ? '' : 's'}</span></h2>
+              <p className="description-cart-serving-time">Estimated serving time: <strong>{cartServingTime} min</strong></p>
             </div>
             <strong className="description-cart-total">₹{cartTotal}</strong>
           </div>
@@ -375,8 +465,26 @@ const Description = () => {
           </div>
           <div className="description-order-row">
             <button className="description-order-button" type="button" onClick={placeOrder}>Order now <span aria-hidden="true">→</span></button>
-            {orderPlaced && <p className="description-order-message" role="status">Order started for {cartCount} item{cartCount === 1 ? '' : 's'}.</p>}
           </div>
+        </section>
+      )}
+
+      {cartItems.length > 0 && (
+        <button className="description-cart-tab" type="button" onClick={showCart} aria-label={`View cart, ${cartCount} items, total ₹${cartTotal}`}>
+          <span>{cartCount} item{cartCount === 1 ? '' : 's'} in cart</span>
+          <strong>₹{cartTotal}</strong>
+          <span>View cart <span aria-hidden="true">→</span></span>
+        </button>
+      )}
+
+      {orderTimerEndsAt !== null && (
+        <section className={`description-order-timer${remainingServingSeconds === 0 ? ' is-complete' : ''}`} aria-labelledby="order-timer-title">
+          <p className="description-eyebrow">Order placed</p>
+          <h2 id="order-timer-title">Estimated total serving time</h2>
+          <strong role="timer" aria-label={`Time remaining: ${formatTimer(remainingServingSeconds)}`}>
+            {formatTimer(remainingServingSeconds)}
+          </strong>
+          <p>{remainingServingSeconds > 0 ? 'Countdown includes serving time for each order.' : 'Estimated serving time elapsed. Please check with café staff.'}</p>
         </section>
       )}
 

@@ -1,5 +1,9 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import './LaunchEvent.css'
+
+const MAX_PHOTOS = 5
+const MAX_PHOTO_SIZE = 1024 * 1024
+const ALLOWED_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 
 const initialForm = {
   eventGroupName: '',
@@ -16,20 +20,75 @@ const initialForm = {
 const LaunchEvent = ({ onRequestSubmit }) => {
   const [form, setForm] = useState(initialForm)
   const [submitted, setSubmitted] = useState(false)
+  const [photos, setPhotos] = useState([])
+  const [photoError, setPhotoError] = useState('')
+  const [photoPreviews, setPhotoPreviews] = useState([])
+
+  useEffect(() => {
+    const previewUrls = photos.map((photo) => URL.createObjectURL(photo))
+    setPhotoPreviews(previewUrls)
+
+    return () => previewUrls.forEach((url) => URL.revokeObjectURL(url))
+  }, [photos])
 
   const updateField = (event) => {
     const { name, value } = event.target
     setForm((currentForm) => ({ ...currentForm, [name]: value }))
   }
 
+  const updatePhotos = (event) => {
+    const selectedPhotos = Array.from(event.target.files || [])
+    const nextPhotos = [...photos, ...selectedPhotos]
+
+    if (nextPhotos.length > MAX_PHOTOS) {
+      setPhotoError(`You can add up to ${MAX_PHOTOS} event photos.`)
+      event.target.value = ''
+      return
+    }
+
+    const invalidPhoto = selectedPhotos.find((photo) => (
+      !ALLOWED_PHOTO_TYPES.includes(photo.type) || photo.size > MAX_PHOTO_SIZE
+    ))
+
+    if (invalidPhoto) {
+      setPhotoError('Choose JPG, PNG, or WebP photos smaller than 1 MB each.')
+      event.target.value = ''
+      return
+    }
+
+    setPhotoError('')
+    setPhotos(nextPhotos)
+    event.target.value = ''
+  }
+
+  const removePhoto = (indexToRemove) => {
+    setPhotos((currentPhotos) => currentPhotos.filter((_, index) => index !== indexToRemove))
+    setPhotoError('')
+  }
+
   const submitRequest = async (event) => {
     event.preventDefault()
+    if (photoError) return
+
+    let photoData
+    try {
+      photoData = await Promise.all(photos.map((photo) => new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve({ name: photo.name, dataUrl: reader.result })
+        reader.onerror = () => reject(new Error(`Unable to read ${photo.name}.`))
+        reader.readAsDataURL(photo)
+      })))
+    } catch (error) {
+      setPhotoError(error.message)
+      return
+    }
 
     try {
-      await onRequestSubmit(form)
+      await onRequestSubmit({ ...form, photos: photoData })
       setSubmitted(true)
       setForm(initialForm)
-    } catch (error) {
+      setPhotos([])
+    } catch {
       setSubmitted(false)
     }
   }
@@ -83,6 +142,32 @@ const LaunchEvent = ({ onRequestSubmit }) => {
           <label>Email ID
             <input name="email" type="email" value={form.email} onChange={updateField} placeholder="you@example.com" required />
           </label>
+          <div className="launch-event-photos">
+            <label htmlFor="launch-event-photo-input">Event photos for the gallery (optional)</label>
+            <input
+              id="launch-event-photo-input"
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              onChange={updatePhotos}
+              aria-describedby="launch-event-photos-help"
+            />
+            <span id="launch-event-photos-help" className="launch-event-photo-help">
+              Add up to {MAX_PHOTOS} JPG, PNG, or WebP photos, up to 1 MB each. Photos appear in the public gallery if your event is approved.
+            </span>
+            {photos.length > 0 && (
+              <span className="launch-event-photo-list">
+                {photos.map((photo, index) => (
+                  <span className="launch-event-photo-item" key={`${photo.name}-${index}`}>
+                    <img src={photoPreviews[index]} alt={`Preview of ${photo.name}`} />
+                    <span>{photo.name}</span>
+                    <button type="button" onClick={() => removePhoto(index)} aria-label={`Remove ${photo.name}`}>Remove</button>
+                  </span>
+                ))}
+              </span>
+            )}
+          </div>
+          {photoError && <p className="launch-event-photo-error" role="alert">{photoError}</p>}
           <button className="launch-request-button" type="submit">Send request to admin <span aria-hidden="true">↗</span></button>
           {submitted && <p className="launch-request-success" role="status">Request sent to the Coffee Shot admin team.</p>}
         </form>

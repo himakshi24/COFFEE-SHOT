@@ -46,6 +46,17 @@
  *                 type: string
  *               expectedGuests:
  *                 type: number
+ *               photos:
+ *                 type: array
+ *                 maxItems: 5
+ *                 items:
+ *                   type: object
+ *                   required:
+ *                     - dataUrl
+ *                   properties:
+ *                     dataUrl:
+ *                       type: string
+ *                       description: Base64 data URL for a JPG, PNG, or WebP image up to 1 MB
  *     responses:
  *       201:
  *         description: Launch request created
@@ -54,7 +65,23 @@ const express = require('express');
 const router = express.Router();
 const EventLaunchRequest = require('../models/EventLaunchRequest');
 const Event = require('../models/Event');
+const EventPhoto = require('../models/EventPhoto');
+const { parseImageDataUrl } = require('../utils/imageDataUrl');
 const { protect, adminOnly } = require('../middleware/authMiddleware');
+
+const MAX_EVENT_PHOTOS = 5;
+
+const parseEventPhotos = (photos) => {
+  if (photos === undefined) {
+    return [];
+  }
+
+  if (!Array.isArray(photos) || photos.length > MAX_EVENT_PHOTOS) {
+    throw new Error(`Add no more than ${MAX_EVENT_PHOTOS} event photos.`);
+  }
+
+  return photos.map((photo) => parseImageDataUrl(photo && photo.dataUrl));
+};
 
 router.get('/', protect, adminOnly, async (req, res) => {
   try {
@@ -86,6 +113,7 @@ router.post('/', protect, async (req, res) => {
       time,
       location,
       expectedGuests,
+      photos,
     } = req.body;
 
     if (!hostName || !email || !phone || !title || !description || !date || !time || !location) {
@@ -93,6 +121,13 @@ router.post('/', protect, async (req, res) => {
         success: false,
         message: 'All required event launch fields are required.',
       });
+    }
+
+    let parsedPhotos;
+    try {
+      parsedPhotos = parseEventPhotos(photos);
+    } catch (error) {
+      return res.status(400).json({ success: false, message: error.message });
     }
 
     const request = await EventLaunchRequest.create({
@@ -108,6 +143,13 @@ router.post('/', protect, async (req, res) => {
       expectedGuests: expectedGuests || 0,
       status: 'pending',
     });
+
+    if (parsedPhotos.length) {
+      await EventPhoto.insertMany(parsedPhotos.map((photo) => ({
+        requestId: request._id,
+        ...photo,
+      })));
+    }
 
     res.status(201).json({
       success: true,
@@ -139,6 +181,14 @@ router.patch('/:id/approve', protect, adminOnly, async (req, res) => {
       image: '',
       isFeatured: true,
     });
+
+    const photos = await EventPhoto.find({ requestId: request._id, eventId: null });
+    if (photos.length) {
+      await EventPhoto.updateMany(
+        { requestId: request._id, eventId: null },
+        { $set: { eventId: newEvent._id } }
+      );
+    }
 
     request.status = 'approved';
     request.adminNotes = req.body.adminNotes || 'Approved by admin';

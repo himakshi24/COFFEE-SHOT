@@ -33,6 +33,7 @@ const LaunchPage = () => {
           time: request.time,
           location: request.location,
           expectedGuests: Number(request.peopleCount || 0),
+          photos: request.photos,
         }),
       })
 
