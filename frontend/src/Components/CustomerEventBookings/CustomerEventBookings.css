@@ -1,0 +1,176 @@
+.customer-event-bookings {
+  border-top: 1px solid var(--events-line);
+  margin-top: 48px;
+  padding-top: 35px;
+}
+
+.customer-event-bookings-heading {
+  align-items: end;
+  display: flex;
+  gap: 20px;
+  justify-content: space-between;
+}
+
+.customer-event-bookings-heading h3 {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 31px;
+  font-weight: 500;
+  margin: 0;
+}
+
+.customer-event-bookings-heading > div > p:last-child,
+.customer-event-bookings-note {
+  color: var(--events-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 8px 0 0;
+}
+
+.customer-bookings-refresh {
+  align-items: center;
+  background: var(--events-paper);
+  border: 1px solid var(--events-line);
+  border-radius: 4px;
+  color: var(--events-ink);
+  cursor: pointer;
+  display: inline-flex;
+  font: 700 10px 'DM Sans', sans-serif;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 11px;
+  text-transform: uppercase;
+}
+
+.customer-bookings-refresh:disabled {
+  cursor: wait;
+  opacity: .65;
+}
+
+.customer-bookings-refresh-icon {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.customer-bookings-refresh-icon.is-spinning {
+  animation: customer-bookings-spin 1s linear infinite;
+}
+
+@keyframes customer-bookings-spin {
+  to { transform: rotate(360deg); }
+}
+
+.customer-event-bookings-note a {
+  color: var(--events-tomato);
+  font-weight: 700;
+}
+
+.customer-event-bookings-error {
+  background: #fff0ec;
+  border-radius: 4px;
+  color: #b53b2f;
+  font-size: 12px;
+  margin: 16px 0 0;
+  padding: 10px 12px;
+}
+
+.customer-event-booking-list {
+  display: grid;
+  gap: 11px;
+  margin-top: 18px;
+}
+
+.customer-event-booking-card {
+  background: rgba(255, 253, 249, .78);
+  border: 1px solid var(--events-line);
+  border-radius: 6px;
+  padding: 16px;
+}
+
+.customer-event-booking-title {
+  align-items: flex-start;
+  display: flex;
+  gap: 14px;
+  justify-content: space-between;
+}
+
+.customer-event-booking-title h4 {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 21px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.customer-event-booking-status {
+  border-radius: 20px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  padding: 7px 10px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.customer-event-booking-status.is-pending {
+  background: #fff1c8;
+  color: #9a6a00;
+}
+
+.customer-event-booking-status.is-approved {
+  background: #e4f2df;
+  color: #4f8637;
+}
+
+.customer-event-booking-status.is-rejected,
+.customer-event-booking-status.is-cancelled {
+  background: #fbe3df;
+  color: #b53b2f;
+}
+
+.customer-event-booking-status.is-unknown {
+  background: #efebe7;
+  color: #6d635b;
+}
+
+.customer-event-booking-meta {
+  color: var(--events-muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 11px;
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+
+.customer-event-booking-meta span {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+}
+
+.customer-booking-status-icon {
+  color: var(--events-tomato);
+  flex: 0 0 auto;
+  font-size: 14px;
+}
+
+.customer-event-booking-message {
+  border-top: 1px solid var(--events-line);
+  color: var(--events-muted);
+  font-size: 11px;
+  line-height: 1.5;
+  margin: 12px 0 0;
+  padding-top: 10px;
+}
+
+@media (max-width: 600px) {
+  .customer-event-bookings-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 13px;
+  }
+
+  .customer-event-booking-title {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 9px;
+  }
+}

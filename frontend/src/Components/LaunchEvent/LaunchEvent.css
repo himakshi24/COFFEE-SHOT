@@ -25,6 +25,7 @@
 .launch-event-photo-error { color: #b53b2f; font-size: 12px; grid-column: 1 / -1; margin: -10px 0 0; }
 .launch-request-button { background: var(--launch-tomato); border: 1px solid var(--launch-tomato); border-radius: 5px; color: #fff; cursor: pointer; font: 700 11px 'DM Sans', sans-serif; grid-column: 1 / -1; justify-self: start; letter-spacing: .08em; padding: 15px 18px; text-transform: uppercase; }
 .launch-request-button:hover { background: #c93e31; border-color: #c93e31; }
+.launch-request-button:disabled { cursor: wait; opacity: .7; }
 .launch-request-button span { font-size: 16px; margin-left: 8px; }
 .launch-request-success { color: #4f8637; font-size: 13px; grid-column: 1 / -1; margin: -5px 0 0; }
 

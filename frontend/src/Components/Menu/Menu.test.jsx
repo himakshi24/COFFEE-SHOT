@@ -101,4 +101,36 @@ describe('menu item description navigation', () => {
       '/menu-banner-mock.svg'
     )
   })
+
+  test('shows menu items even when offers fail to load', async () => {
+    global.fetch = jest.fn((url) => url.endsWith('/offers')
+      ? Promise.reject(new Error('Offers unavailable'))
+      : Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ success: true, data: menuItems }),
+      }))
+
+    render(<MemoryRouter><Menu /></MemoryRouter>)
+
+    expect(await screen.findByRole('heading', { name: 'All menu' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'View First Item details' })).toBeInTheDocument()
+  })
+
+  test('shows an offer label on the linked menu item', async () => {
+    const menuWithOffer = [{
+      ...menuItems[0],
+      menuOffer: { title: 'Weekend Brunch', discountPercent: 20 },
+    }]
+    global.fetch = jest.fn((url) => Promise.resolve({
+      ok: true,
+      json: () => Promise.resolve(url.endsWith('/offers')
+        ? { success: true, data: [] }
+        : { success: true, data: menuWithOffer }),
+    }))
+
+    render(<MemoryRouter><Menu /></MemoryRouter>)
+
+    expect(await screen.findByText('Weekend Brunch')).toBeInTheDocument()
+    expect(screen.getByText('20% OFF')).toBeInTheDocument()
+  })
 })

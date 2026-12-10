@@ -133,6 +133,8 @@ const Description = () => {
           customer: review.customer || user?.name || 'Guest',
           rating: Number(review.rating || 0),
           message: review.message,
+          adminReply: review.adminReply || '',
+          adminReplyAt: review.adminReplyAt || null,
         }
       })
 
@@ -514,6 +516,12 @@ const Description = () => {
               <article className="description-review" key={review.id}>
                 <div className="description-review-topline"><strong>{review.customer}</strong><span>{stars.map((star) => <span className={star <= review.rating ? 'is-filled' : ''} key={star}>★</span>)}</span></div>
                 <p>{review.message}</p>
+                {review.adminReply && (
+                  <div className="description-review-reply">
+                    <strong>CoffeeShot response</strong>
+                    <p>{review.adminReply}</p>
+                  </div>
+                )}
                 {canManageReview(review) && (
                   <div className="description-review-actions"><button type="button" onClick={() => editReview(review)}>Edit</button><button type="button" onClick={() => deleteReview(review.id)}>Delete</button></div>
                 )}

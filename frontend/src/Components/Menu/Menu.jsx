@@ -19,6 +19,12 @@ const MenuCard = ({ item }) => (
       <div className="menu-card-image-wrap">
         <img className="menu-card-image" src={item.image} alt={item.name} />
         <span className="menu-card-category">{item.category}</span>
+        {item.offerLabel && (
+          <span className="menu-card-offer-label" aria-label={`Offer: ${item.offerLabel}`}>
+            <span>{item.offerLabel}</span>
+            {item.offerDiscount && <strong>{item.offerDiscount}% OFF</strong>}
+          </span>
+        )}
       </div>
       <div className="menu-card-body">
         <div className="menu-card-heading">
@@ -58,13 +64,8 @@ const Menu = () => {
   useEffect(() => {
     const fetchMenuData = async () => {
       try {
-        const [menuResponse, offerResponse] = await Promise.all([
-          fetch(`${API_URL}/menu`),
-          fetch(`${API_URL}/offers`),
-        ])
-
+        const menuResponse = await fetch(`${API_URL}/menu`)
         const menuData = await menuResponse.json()
-        const offerData = await offerResponse.json()
 
         const normalizedMenuItems = Array.isArray(menuData?.data) ? menuData.data
           .filter((item) => item.isAvailable !== false)
@@ -78,6 +79,8 @@ const Menu = () => {
             rating: String(item.rating || '4.5'),
             image: item.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=900&q=85',
             recommended: Boolean(item.recommended),
+            offerLabel: item.menuOffer?.title || '',
+            offerDiscount: item.menuOffer?.discountPercent || '',
             filters: {
               vegetarian: item.vegetarian ?? true,
               offer: item.offer || 'deal-of-the-day',
@@ -87,6 +90,15 @@ const Menu = () => {
 
         menuItems = normalizedMenuItems
         setMenuList(normalizedMenuItems)
+      } catch (error) {
+        console.error('Failed to load menu data:', error)
+        menuItems = []
+        setMenuList([])
+      }
+
+      try {
+        const offerResponse = await fetch(`${API_URL}/offers`)
+        const offerData = await offerResponse.json()
         const normalizedOffers = Array.isArray(offerData?.data) ? offerData.data.map((offer) => ({
           title: offer.title,
           detail: offer.description,
@@ -97,9 +109,7 @@ const Menu = () => {
         })) : []
         setOffers(normalizedOffers.length ? normalizedOffers : [mockBannerOffer])
       } catch (error) {
-        console.error('Failed to load menu data:', error)
-        menuItems = []
-        setMenuList([])
+        console.error('Failed to load offer data:', error)
         setOffers([mockBannerOffer])
       }
     }

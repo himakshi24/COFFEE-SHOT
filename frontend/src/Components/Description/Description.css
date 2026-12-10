@@ -90,6 +90,9 @@
 .description-review-actions { display: flex; gap: 14px; }
 .description-review-actions button { background: transparent; border: 0; color: var(--description-tomato); cursor: pointer; font: 700 10px 'DM Sans', sans-serif; letter-spacing: .08em; padding: 0; text-transform: uppercase; }
 .description-review-actions button:hover { color: var(--description-ink); }
+.description-review-reply { background: rgba(231, 220, 207, .35); border-left: 2px solid var(--description-tomato); margin: 12px 0; padding: 12px 14px; }
+.description-review-reply strong { color: var(--description-ink); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; }
+.description-review-reply p { margin: 6px 0 0; }
 
 @media (max-width: 800px) { .description-product, .description-review-layout { grid-template-columns: 1fr; } .description-product-copy { max-width: 600px; } }
 @media (max-width: 560px) { .description-page { padding: 52px 22px 80px; } .description-product { gap: 38px; } .description-cart { margin-top: 52px; padding: 20px 16px; } .description-cart-heading { align-items: start; flex-direction: column; gap: 12px; } .description-cart-item { gap: 10px; grid-template-columns: 55px minmax(0, 1fr) auto; } .description-cart-item img { height: 55px; width: 55px; } .description-cart-item-price { grid-column: 2 / -1; text-align: left; } .description-add-more { align-items: start; flex-direction: column; } .description-add-more > div { justify-content: start; } .description-order-row { align-items: start; flex-direction: column; } .description-reviews { margin-top: 72px; padding-top: 48px; } .description-reviews-heading { align-items: start; flex-direction: column; gap: 20px; } .description-product-actions { align-items: stretch; flex-direction: column; } .description-cart-tab { bottom: 12px; gap: 10px; padding: 14px; } .description-cart-tab > span { font-size: 10px; } }

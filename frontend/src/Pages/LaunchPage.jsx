@@ -1,19 +1,20 @@
-import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import LaunchEvent from '../Components/LaunchEvent/LaunchEvent'
+import CustomerEventLaunchRequests from '../Components/CustomerEventLaunchRequests/CustomerEventLaunchRequests'
+import useCustomerEventLaunchRequests from '../hooks/useCustomerEventLaunchRequests'
 
 const API_URL = process.env.REACT_APP_API_URL || 'https://coffee-shot-production.up.railway.app/api'
 
 const LaunchPage = () => {
   const navigate = useNavigate()
-  const [adminRequests, setAdminRequests] = useState([])
+  const { requests, isAuthenticated, loading, error, refresh, addRequest } = useCustomerEventLaunchRequests()
 
   const sendRequestToAdmin = async (request) => {
     const token = localStorage.getItem('token')
 
     if (!token) {
       navigate('/login')
-      return
+      throw new Error('Sign in before submitting an event request.')
     }
 
     try {
@@ -39,20 +40,11 @@ const LaunchPage = () => {
 
       const data = await response.json()
 
-      if (!response.ok) {
+      if (!response.ok || !data.success || !data.data) {
         throw new Error(data.message || 'Event launch request failed.')
       }
 
-      setAdminRequests((currentRequests) => [
-        ...currentRequests,
-        {
-          ...request,
-          id: Date.now(),
-          status: 'pending',
-          backendId: data.data?._id,
-        },
-      ])
-
+      addRequest(data.data)
       return data
     } catch (error) {
       alert(error.message)
@@ -60,7 +52,17 @@ const LaunchPage = () => {
     }
   }
 
-  return <LaunchEvent onRequestSubmit={sendRequestToAdmin} adminRequests={adminRequests} />
+  return (
+    <LaunchEvent onRequestSubmit={sendRequestToAdmin}>
+      <CustomerEventLaunchRequests
+        requests={requests}
+        isAuthenticated={isAuthenticated}
+        loading={loading}
+        error={error}
+        onRefresh={refresh}
+      />
+    </LaunchEvent>
+  )
 }
 
 export default LaunchPage

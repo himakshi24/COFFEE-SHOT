@@ -2,12 +2,14 @@
  * @openapi
  * /api/orders:
  *   get:
- *     summary: Get all orders
+ *     summary: Get all orders (admin only)
+ *     security:
+ *       - bearerAuth: []
  *     responses:
  *       200:
  *         description: List of orders
  *   post:
- *     summary: Create or place a food order
+ *     summary: Place a guest food order
  *     requestBody:
  *       required: true
  *       content:
@@ -44,10 +46,12 @@
  *                       type: string
  *     responses:
  *       201:
- *         description: Order created successfully
+ *         description: Order placed successfully; item prices are resolved from the menu
  * /api/orders/{id}:
  *   put:
- *     summary: Update an existing order
+ *     summary: Update an existing order (admin only)
+ *     security:
+ *       - bearerAuth: []
  *     parameters:
  *       - in: path
  *         name: id
@@ -77,6 +81,8 @@
 const express = require('express');
 const router = express.Router();
 const Order = require('../models/Order');
+const MenuItem = require('../models/MenuItem');
+const { protect, adminOnly } = require('../middleware/authMiddleware');
 
 const normalizeOrderItems = (items = []) => {
   return items.map((item) => {
@@ -93,7 +99,7 @@ const normalizeOrderItems = (items = []) => {
   });
 };
 
-router.get('/', async (req, res) => {
+router.get('/', protect, adminOnly, async (req, res) => {
   try {
     const orders = await Order.find().sort({ createdAt: -1 });
     return res.status(200).json({ success: true, data: orders });
@@ -104,7 +110,7 @@ router.get('/', async (req, res) => {
 
 router.post('/', async (req, res) => {
   try {
-    const { items = [], customerName = 'Guest', status = 'cart' } = req.body;
+    const { items = [], customerName = 'Guest' } = req.body;
 
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({
@@ -113,7 +119,45 @@ router.post('/', async (req, res) => {
       });
     }
 
-    const normalizedItems = normalizeOrderItems(items);
+    const itemIds = items.map((item) => String(item && (item.itemId || item.id || item._id) || ''));
+    if (itemIds.some((itemId) => !itemId)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Every order item must reference a menu item.',
+      });
+    }
+
+    const menuItems = await MenuItem.find({ _id: { $in: [...new Set(itemIds)] } });
+    const menuItemsById = new Map(menuItems.map((item) => [String(item._id), item]));
+    const missingItemId = itemIds.find((itemId) => !menuItemsById.has(itemId));
+    if (missingItemId) {
+      return res.status(404).json({
+        success: false,
+        message: 'One or more menu items were not found.',
+      });
+    }
+
+    const normalizedItems = items.map((item, index) => {
+      const menuItem = menuItemsById.get(itemIds[index]);
+      const quantity = Number(item.quantity);
+      const price = Number(menuItem.price);
+
+      if (menuItem.isAvailable === false || !Number.isInteger(quantity) || quantity < 1) {
+        throw new Error('Order items must be available and have a positive whole-number quantity.');
+      }
+
+      if (!Number.isFinite(price) || price < 0) {
+        throw new Error('A menu item has an invalid price.');
+      }
+
+      return {
+        itemId: String(menuItem._id),
+        name: menuItem.name,
+        price,
+        quantity,
+        image: menuItem.image || '',
+      };
+    });
     const totalAmount = normalizedItems.reduce(
       (total, item) => total + item.price * item.quantity,
       0
@@ -123,12 +167,12 @@ router.post('/', async (req, res) => {
       customerName: String(customerName || 'Guest').trim() || 'Guest',
       items: normalizedItems,
       totalAmount,
-      status,
+      status: 'placed',
     });
 
     return res.status(201).json({
       success: true,
-      message: status === 'placed' ? 'Order placed successfully.' : 'Item added to cart.',
+      message: 'Order placed successfully.',
       data: order,
     });
   } catch (error) {
@@ -136,7 +180,7 @@ router.post('/', async (req, res) => {
   }
 });
 
-router.put('/:id', async (req, res) => {
+router.put('/:id', protect, adminOnly, async (req, res) => {
   try {
     const { status, items = [], customerName } = req.body;
     const order = await Order.findById(req.params.id);

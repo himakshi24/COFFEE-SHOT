@@ -17,9 +17,10 @@ const initialForm = {
   email: '',
 }
 
-const LaunchEvent = ({ onRequestSubmit }) => {
+const LaunchEvent = ({ onRequestSubmit, children }) => {
   const [form, setForm] = useState(initialForm)
   const [submitted, setSubmitted] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [photos, setPhotos] = useState([])
   const [photoError, setPhotoError] = useState('')
   const [photoPreviews, setPhotoPreviews] = useState([])
@@ -84,12 +85,15 @@ const LaunchEvent = ({ onRequestSubmit }) => {
     }
 
     try {
+      setSubmitting(true)
       await onRequestSubmit({ ...form, photos: photoData })
       setSubmitted(true)
       setForm(initialForm)
       setPhotos([])
     } catch {
       setSubmitted(false)
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -168,10 +172,14 @@ const LaunchEvent = ({ onRequestSubmit }) => {
             )}
           </div>
           {photoError && <p className="launch-event-photo-error" role="alert">{photoError}</p>}
-          <button className="launch-request-button" type="submit">Send request to admin <span aria-hidden="true">↗</span></button>
+          <button className="launch-request-button" type="submit" disabled={submitting}>
+            {submitting ? 'Sending request...' : 'Send request to admin'}
+            {!submitting && <span aria-hidden="true">↗</span>}
+          </button>
           {submitted && <p className="launch-request-success" role="status">Request sent to the Coffee Shot admin team.</p>}
         </form>
       </section>
+      {children}
     </main>
   )
 }
