@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const Offer = require('../models/Offer');
+const MenuItem = require('../models/MenuItem');
 const OfferBannerPhoto = require('../models/OfferBannerPhoto');
 const { parseImageDataUrl } = require('../utils/imageDataUrl');
 const { protect, adminOnly } = require('../middleware/authMiddleware');
@@ -94,7 +95,9 @@ const { protect, adminOnly } = require('../middleware/authMiddleware');
  */
 router.get('/', async (req, res) => {
   try {
-    const offers = await Offer.find().sort({ createdAt: -1 });
+    const offers = await Offer.find()
+      .populate('menuItemId', 'name category price image description rating time isAvailable')
+      .sort({ createdAt: -1 });
     const uploadedPhotos = await OfferBannerPhoto.find({
       offerId: { $in: offers.map((offer) => offer._id) },
     }).select('offerId updatedAt');
@@ -185,7 +188,17 @@ router.delete('/:id/banner-photo', protect, adminOnly, async (req, res) => {
 
 router.post('/', protect, adminOnly, async (req, res) => {
   try {
+    if (req.body.menuItemId && !await MenuItem.exists({ _id: req.body.menuItemId })) {
+      return res.status(404).json({ success: false, message: 'Menu item not found.' });
+    }
+
     const offer = await Offer.create(req.body);
+    if (offer.menuItemId) {
+      await Offer.updateMany(
+        { _id: { $ne: offer._id }, menuItemId: offer.menuItemId },
+        { $set: { menuItemId: null } }
+      );
+    }
     res.status(201).json({ success: true, message: 'Offer created.', data: offer });
   } catch (error) {
     res.status(400).json({ success: false, message: error.message });
@@ -194,6 +207,10 @@ router.post('/', protect, adminOnly, async (req, res) => {
 
 router.put('/:id', protect, adminOnly, async (req, res) => {
   try {
+    if (req.body.menuItemId && !await MenuItem.exists({ _id: req.body.menuItemId })) {
+      return res.status(404).json({ success: false, message: 'Menu item not found.' });
+    }
+
     const offer = await Offer.findByIdAndUpdate(req.params.id, req.body, {
       new: true,
       runValidators: true,
@@ -201,6 +218,13 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
 
     if (!offer) {
       return res.status(404).json({ success: false, message: 'Offer not found.' });
+    }
+
+    if (offer.menuItemId) {
+      await Offer.updateMany(
+        { _id: { $ne: offer._id }, menuItemId: offer.menuItemId },
+        { $set: { menuItemId: null } }
+      );
     }
 
     return res.status(200).json({ success: true, message: 'Offer updated.', data: offer });

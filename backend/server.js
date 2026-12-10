@@ -50,6 +50,13 @@ if (process.env.NODE_ENV === 'production' && allowedOrigins.size === 0) {
 
 if (process.env.NODE_ENV !== 'production') {
   allowedOrigins.add('http://localhost:3000');
+  allowedOrigins.add('http://localhost:3001');
+  allowedOrigins.add('http://localhost:3002');
+  allowedOrigins.add('http://localhost:3003');
+  allowedOrigins.add('http://127.0.0.1:3000');
+  allowedOrigins.add('http://127.0.0.1:3001');
+  allowedOrigins.add('http://127.0.0.1:3002');
+  allowedOrigins.add('http://127.0.0.1:3003');
 }
 
 app.use(cors({ origin: [...allowedOrigins] }));
@@ -72,6 +79,7 @@ app.use('/api/event-bookings', require('./routes/eventBookingRoutes'));
 app.use('/api/event-reviews', require('./routes/eventReviewRoutes'));
 app.use('/api/menu-reviews', require('./routes/menuReviewRoutes'));
 app.use('/api/event-launch-requests', require('./routes/eventLaunchRoutes'));
+app.use('/api/cafe-details', require('./routes/cafeDetailsRoutes'));
 app.use('/api/orders', require('./routes/orderRoutes'));
 app.use('/api/contact', require('./routes/contactRoutes'));
 

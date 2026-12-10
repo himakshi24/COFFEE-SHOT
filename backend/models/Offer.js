@@ -25,6 +25,11 @@ const offerSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    menuItemId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'MenuItem',
+      default: null,
+    },
     isActive: {
       type: Boolean,
       default: true,

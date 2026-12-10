@@ -8,6 +8,7 @@
   "main": "server.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
+    "seed:admin": "node seed/adminUser.js",
     "seed:menu": "node seed/menuItems.js",
     "start": "node server.js",
     "dev": "nodemon server.js"

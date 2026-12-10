@@ -30,6 +30,14 @@ const eventReviewSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    adminReply: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    adminReplyAt: {
+      type: Date,
+    },
   },
   { timestamps: true }
 );
