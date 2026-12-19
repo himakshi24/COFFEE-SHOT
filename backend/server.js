@@ -81,6 +81,8 @@ app.use('/api/menu-reviews', require('./routes/menuReviewRoutes'));
 app.use('/api/event-launch-requests', require('./routes/eventLaunchRoutes'));
 app.use('/api/cafe-details', require('./routes/cafeDetailsRoutes'));
 app.use('/api/orders', require('./routes/orderRoutes'));
+app.use('/api/expenses', require('./routes/expenseRoutes'));
+app.use('/api/day-closings', require('./routes/dayClosingRoutes'));
 app.use('/api/contact', require('./routes/contactRoutes'));
 
 app.use((req, res) => {
