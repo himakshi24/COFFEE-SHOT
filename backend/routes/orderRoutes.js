@@ -79,7 +79,25 @@
  *                   type: object
  *               paymentMethod:
  *                 type: string
- *                 enum: [cash, upi]
+ *                 enum: [cash, upi, split]
+ *               paymentSplits:
+ *                 type: array
+ *                 items:
+ *                   type: object
+ *                   required: [paymentMethod, amount]
+ *                   properties:
+ *                     paymentMethod:
+ *                       type: string
+ *                       enum: [cash, upi]
+ *                     amount:
+ *                       type: number
+ *               customerName:
+ *                 type: string
+ *               customerEmail:
+ *                 type: string
+ *                 format: email
+ *               contactNumber:
+ *                 type: string
  *     responses:
  *       201:
  *         description: Order settled successfully
@@ -334,6 +352,7 @@ router.patch('/pos/:id/payment-method', async (req, res) => {
     }
 
     order.paymentMethod = paymentMethod;
+    order.paymentSplits = [];
     await order.save();
     return res.status(200).json({ success: true, message: 'Payment method updated.', data: order });
   } catch (error) {
@@ -455,25 +474,92 @@ router.post('/held/:id/resume', async (req, res) => {
 });
 
 router.post('/settle', async (req, res) => {
-  const { items = [], paymentMethod, registerId } = req.body;
-  if (!paymentMethods.has(paymentMethod)) {
+  const {
+    items = [],
+    paymentMethod,
+    paymentSplits = [],
+    registerId,
+    customerName = 'Guest',
+    customerEmail = '',
+    contactNumber = '',
+  } = req.body;
+  const isSplitPayment = paymentMethod === 'split';
+  if (!Array.isArray(paymentSplits)) {
+    return res.status(400).json({ success: false, message: 'Payment splits must be an array.' });
+  }
+  if (!isSplitPayment && !paymentMethods.has(paymentMethod)) {
     return res.status(400).json({
       success: false,
-      message: 'Payment method must be cash or upi.',
+      message: 'Payment method must be cash, upi, or split.',
+    });
+  }
+  if (isSplitPayment && (!Array.isArray(paymentSplits) || paymentSplits.length !== 2)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Split payment must contain exactly two payment entries.',
+    });
+  }
+  if (!isSplitPayment && paymentSplits.length > 0) {
+    return res.status(400).json({
+      success: false,
+      message: 'Payment splits can only be sent with the split payment method.',
     });
   }
   if (registerId && !validateRegisterId(registerId)) {
     return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
   }
 
+  const normalizedEmail = String(customerEmail || '').trim().toLowerCase();
+  const normalizedContactNumber = String(contactNumber || '').replace(/[\s()-]/g, '');
+  if (normalizedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    return res.status(400).json({ success: false, message: 'A valid email address is required.' });
+  }
+  if (normalizedContactNumber && !/^\+[1-9]\d{6,14}$/.test(normalizedContactNumber)) {
+    return res.status(400).json({ success: false, message: 'A valid international contact number is required.' });
+  }
+
   try {
     const validatedOrder = await validateOrderItems(items);
+    const normalizedPaymentSplits = isSplitPayment
+      ? paymentSplits.map((split) => ({
+        paymentMethod: split && split.paymentMethod,
+        amount: Number(split && split.amount),
+      }))
+      : [];
+    if (
+      isSplitPayment
+      && normalizedPaymentSplits.some((split) => (
+        !paymentMethods.has(split.paymentMethod)
+        || !Number.isFinite(split.amount)
+        || split.amount <= 0
+        || Math.abs(split.amount * 100 - Math.round(split.amount * 100)) > 1e-8
+      ))
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Each split payment needs a valid cash or upi method and a positive amount with up to two decimals.',
+      });
+    }
+    if (
+      isSplitPayment
+      && normalizedPaymentSplits.reduce((sum, split) => sum + Math.round(split.amount * 100), 0)
+        !== Math.round(validatedOrder.totalAmount * 100)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Split payment amounts must equal the order total.',
+      });
+    }
+
     const order = await Order.create({
-      customerName: 'Guest',
+      customerName: String(customerName || 'Guest').trim() || 'Guest',
+      customerEmail: normalizedEmail,
+      contactNumber: normalizedContactNumber,
       ...validatedOrder,
       status: 'completed',
       paymentStatus: 'paid',
-      paymentMethod,
+      paymentMethod: isSplitPayment ? 'split' : paymentMethod,
+      paymentSplits: normalizedPaymentSplits,
       settledAt: new Date(),
       ...(registerId ? { registerId } : {}),
     });

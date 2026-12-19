@@ -180,6 +180,9 @@ test('cashier can settle an order using canonical menu prices', async () => {
 
   const response = await request(baseUrl, 'POST', '/api/orders/settle', {
     body: {
+      customerName: '  Sam Guest ',
+      customerEmail: ' Sam@Example.com ',
+      contactNumber: '+91 (987) 654-3210',
       paymentMethod: 'upi',
       items: [{ itemId: 'item-1', name: 'Incorrect name', price: 0.01, quantity: 2 }],
     },
@@ -189,9 +192,57 @@ test('cashier can settle an order using canonical menu prices', async () => {
   assert.equal(createdOrder.status, 'completed');
   assert.equal(createdOrder.paymentStatus, 'paid');
   assert.equal(createdOrder.paymentMethod, 'upi');
+  assert.equal(createdOrder.customerName, 'Sam Guest');
+  assert.equal(createdOrder.customerEmail, 'sam@example.com');
+  assert.equal(createdOrder.contactNumber, '+919876543210');
+  assert.deepEqual(createdOrder.paymentSplits, []);
   assert.ok(createdOrder.settledAt instanceof Date);
   assert.equal(createdOrder.totalAmount, 9);
   assert.equal(createdOrder.items[0].name, 'Latte');
+});
+
+test('cashier can settle an order using two payment methods', async (t) => {
+  let createdOrder;
+  MenuItem.find = async () => menuItems;
+  Order.create = async (input) => {
+    createdOrder = input;
+    return input;
+  };
+
+  await t.test('stores split methods and amounts when they match the total', async () => {
+    const response = await request(baseUrl, 'POST', '/api/orders/settle', {
+      body: {
+        paymentMethod: 'split',
+        paymentSplits: [
+          { paymentMethod: 'cash', amount: 4 },
+          { paymentMethod: 'upi', amount: 5 },
+        ],
+        items: [{ itemId: 'item-1', quantity: 2 }],
+      },
+    });
+
+    assert.equal(response.status, 201);
+    assert.equal(createdOrder.paymentMethod, 'split');
+    assert.deepEqual(createdOrder.paymentSplits, [
+      { paymentMethod: 'cash', amount: 4 },
+      { paymentMethod: 'upi', amount: 5 },
+    ]);
+  });
+
+  await t.test('rejects split amounts that do not equal the total', async () => {
+    const response = await request(baseUrl, 'POST', '/api/orders/settle', {
+      body: {
+        paymentMethod: 'split',
+        paymentSplits: [
+          { paymentMethod: 'cash', amount: 4 },
+          { paymentMethod: 'upi', amount: 4 },
+        ],
+        items: [{ itemId: 'item-1', quantity: 2 }],
+      },
+    });
+    assert.equal(response.status, 400);
+    assert.match(response.data.message, /must equal the order total/i);
+  });
 });
 
 test('settlement rejects unsupported payment methods', async () => {
@@ -203,7 +254,7 @@ test('settlement rejects unsupported payment methods', async () => {
   });
 
   assert.equal(response.status, 400);
-  assert.match(response.data.message, /cash or upi/i);
+  assert.match(response.data.message, /cash, upi, or split/i);
 });
 
 test('held orders are scoped to a register and can be resumed once', async (t) => {
@@ -332,6 +383,7 @@ test('POS order routes scope, update, and delete register orders', async (t) => 
   await t.test('updates the payment method on a completed order', async () => {
     order.status = 'completed';
     order.paymentStatus = 'unpaid';
+    order.paymentSplits = [{ paymentMethod: 'cash', amount: 5 }, { paymentMethod: 'upi', amount: 6 }];
     Order.findById = async () => order;
 
     const response = await request(baseUrl, 'PATCH', '/api/orders/pos/pos-order-id/payment-method', {
@@ -340,6 +392,7 @@ test('POS order routes scope, update, and delete register orders', async (t) => 
     assert.equal(response.status, 200);
     assert.equal(order.paymentMethod, 'upi');
     assert.equal(order.paymentStatus, 'unpaid');
+    assert.deepEqual(order.paymentSplits, []);
 
     const wrongRegisterResponse = await request(baseUrl, 'PATCH', '/api/orders/pos/pos-order-id/payment-method', {
       body: { registerId: '11111111-1111-4111-8111-111111111111', paymentMethod: 'cash' },

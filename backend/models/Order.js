@@ -30,6 +30,22 @@ const orderItemSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const paymentSplitSchema = new mongoose.Schema(
+  {
+    paymentMethod: {
+      type: String,
+      enum: ['cash', 'upi'],
+      required: true,
+    },
+    amount: {
+      type: Number,
+      required: true,
+      min: 0.01,
+    },
+  },
+  { _id: false }
+);
+
 const orderSchema = new mongoose.Schema(
   {
     userId: {
@@ -79,8 +95,12 @@ const orderSchema = new mongoose.Schema(
     },
     paymentMethod: {
       type: String,
-      enum: ['cash', 'upi'],
+      enum: ['cash', 'upi', 'split'],
       default: null,
+    },
+    paymentSplits: {
+      type: [paymentSplitSchema],
+      default: [],
     },
     settledAt: {
       type: Date,
