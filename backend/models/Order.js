@@ -88,6 +88,14 @@ const orderSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    tableReservationUpdatedAt: {
+      type: Date,
+      default: null,
+    },
+    tableReservationReleasedAt: {
+      type: Date,
+      default: null,
+    },
     guestCount: {
       type: Number,
       min: 1,

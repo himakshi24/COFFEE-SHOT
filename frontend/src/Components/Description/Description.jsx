@@ -5,6 +5,14 @@ import './Description.css'
 const API_URL = process.env.REACT_APP_API_URL || 'https://coffee-shot-production.up.railway.app/api'
 
 const stars = [1, 2, 3, 4, 5]
+const phoneCountryCodes = [
+  { value: '+91', label: 'India (+91)' },
+  { value: '+1', label: 'United States (+1)' },
+  { value: '+44', label: 'United Kingdom (+44)' },
+  { value: '+61', label: 'Australia (+61)' },
+  { value: '+971', label: 'UAE (+971)' },
+  { value: '+65', label: 'Singapore (+65)' },
+]
 
 const normalizeMenuItem = (item) => ({
   id: item._id || item.id,
@@ -24,14 +32,21 @@ const normalizeMenuItem = (item) => ({
 })
 
 const getPriceValue = (price) => Number(String(price).replace(/[^0-9.]/g, ''))
+const getInitialPhoneDetails = (phone) => {
+  const savedPhone = String(phone || '').trim()
+  const country = phoneCountryCodes.find(({ value }) => savedPhone.startsWith(value))
+  const countryCode = country?.value || '+91'
+  const savedDigits = savedPhone.replace(/\D/g, '')
+  const countryDigits = countryCode.replace(/\D/g, '')
+
+  return {
+    countryCode,
+    contactNumber: country ? savedDigits.slice(countryDigits.length) : savedDigits,
+  }
+}
 const getServingTimeInMinutes = (time) => {
   const minutes = Number.parseFloat(String(time))
   return Number.isFinite(minutes) ? minutes : 15
-}
-const formatTimer = (seconds) => {
-  const minutes = Math.floor(seconds / 60)
-  const remainingSeconds = seconds % 60
-  return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`
 }
 
 const getSavedCartItems = () => {
@@ -41,22 +56,6 @@ const getSavedCartItems = () => {
   } catch (error) {
     console.error('Failed to restore cart:', error)
     return []
-  }
-}
-
-const getSavedOrderTimerEnd = () => {
-  try {
-    const savedEndAt = window.sessionStorage.getItem('coffeeShotOrderTimerEndAt')
-    if (savedEndAt === null) return null
-
-    const endAt = Number(savedEndAt)
-    if (Number.isFinite(endAt) && endAt > 0) return endAt
-
-    console.error('Saved order timer is invalid.')
-    return null
-  } catch (error) {
-    console.error('Failed to restore order timer:', error)
-    return null
   }
 }
 
@@ -88,8 +87,11 @@ const Description = () => {
   const [editingReviewId, setEditingReviewId] = useState(null)
   const [cartItems, setCartItems] = useState(getSavedCartItems)
   const [shareMessage, setShareMessage] = useState('')
-  const [orderTimerEndsAt, setOrderTimerEndsAt] = useState(getSavedOrderTimerEnd)
-  const [timerNow, setTimerNow] = useState(() => Date.now())
+  const [orderConfirmation, setOrderConfirmation] = useState('')
+  const [availableTables, setAvailableTables] = useState([])
+  const [isLoadingAvailableTables, setIsLoadingAvailableTables] = useState(true)
+  const [tableAvailabilityError, setTableAvailabilityError] = useState('')
+  const [tableAvailabilityRefresh, setTableAvailabilityRefresh] = useState(0)
   const currentUser = React.useMemo(() => {
     try {
       return JSON.parse(localStorage.getItem('user') || 'null')
@@ -97,6 +99,16 @@ const Description = () => {
       return null
     }
   }, [])
+  const initialPhoneDetails = getInitialPhoneDetails(currentUser?.contactNumber || currentUser?.phone)
+  const [countryCode, setCountryCode] = useState(initialPhoneDetails.countryCode)
+  const [customerDetails, setCustomerDetails] = useState({
+    name: currentUser?.name || '',
+    email: currentUser?.email || '',
+    contactNumber: initialPhoneDetails.contactNumber,
+    tableNumber: '',
+    guestCount: '',
+  })
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false)
 
   const getAuthHeaders = React.useCallback(() => {
     const token = localStorage.getItem('token')
@@ -171,6 +183,38 @@ const Description = () => {
   }, [itemId])
 
   useEffect(() => {
+    let isCurrent = true
+    const fetchAvailableTables = async () => {
+      setIsLoadingAvailableTables(true)
+      setTableAvailabilityError('')
+      try {
+        const response = await fetch(`${API_URL}/orders/available-tables`)
+        const data = await response.json()
+        const tables = data?.data?.availableTables
+        if (
+          !response.ok
+          || !data.success
+          || !Array.isArray(tables)
+          || tables.some((number) => !Number.isInteger(number) || number < 1 || number > 20)
+        ) {
+          throw new Error(data.message || 'Unable to load available tables.')
+        }
+        if (isCurrent) setAvailableTables(tables)
+      } catch (error) {
+        console.error('Failed to load available tables:', error)
+        if (isCurrent) setTableAvailabilityError(error.message || 'Unable to load available tables.')
+      } finally {
+        if (isCurrent) setIsLoadingAvailableTables(false)
+      }
+    }
+
+    fetchAvailableTables()
+    return () => {
+      isCurrent = false
+    }
+  }, [tableAvailabilityRefresh])
+
+  useEffect(() => {
     if (!descriptionItem?.id) {
       setReviews([])
       return
@@ -186,30 +230,6 @@ const Description = () => {
       console.error('Failed to save cart:', error)
     }
   }, [cartItems])
-
-  useEffect(() => {
-    try {
-      if (orderTimerEndsAt === null) {
-        window.sessionStorage.removeItem('coffeeShotOrderTimerEndAt')
-      } else {
-        window.sessionStorage.setItem('coffeeShotOrderTimerEndAt', String(orderTimerEndsAt))
-      }
-    } catch (error) {
-      console.error('Failed to save order timer:', error)
-    }
-  }, [orderTimerEndsAt])
-
-  useEffect(() => {
-    if (orderTimerEndsAt === null) return undefined
-
-    const timer = window.setInterval(() => {
-      const now = Date.now()
-      setTimerNow(now)
-      if (now >= orderTimerEndsAt) window.clearInterval(timer)
-    }, 1000)
-
-    return () => window.clearInterval(timer)
-  }, [orderTimerEndsAt])
 
   const averageRating = reviews.length
     ? (reviews.reduce((total, review) => total + review.rating, 0) / reviews.length).toFixed(1)
@@ -239,17 +259,19 @@ const Description = () => {
     (total, item) => total + getServingTimeInMinutes(item.time) * item.quantity,
     0
   )
-  const remainingServingSeconds = orderTimerEndsAt === null
-    ? 0
-    : Math.max(0, Math.ceil((orderTimerEndsAt - timerNow) / 1000))
-
   const showCart = () => {
     document.getElementById('description-cart')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   const placeOrder = async () => {
-    if (!cartItems.length) return
+    if (!cartItems.length || isSubmittingOrder) return
+    if (!customerDetails.tableNumber) {
+      window.alert('Select an available table before placing your order.')
+      return
+    }
 
+    setIsSubmittingOrder(true)
+    setOrderConfirmation('')
     try {
       const response = await fetch(`${API_URL}/orders`, {
         method: 'POST',
@@ -257,8 +279,11 @@ const Description = () => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          customerName: JSON.parse(localStorage.getItem('user') || 'null')?.name || 'Guest',
-          status: 'placed',
+          customerName: customerDetails.name.trim(),
+          customerEmail: customerDetails.email.trim(),
+          contactNumber: `${countryCode}${customerDetails.contactNumber}`,
+          tableNumber: customerDetails.tableNumber.trim(),
+          guestCount: Number(customerDetails.guestCount),
           items: cartItems.map((item) => ({
             itemId: String(item.id),
             id: String(item.id),
@@ -272,21 +297,24 @@ const Description = () => {
 
       const data = await response.json()
       if (!response.ok) {
+        if (response.status === 409) {
+          setCustomerDetails((current) => ({ ...current, tableNumber: '' }))
+          setTableAvailabilityRefresh((current) => current + 1)
+        }
         throw new Error(data.message || 'Unable to place the order.')
       }
 
-      const now = Date.now()
-      const currentTimerEnd = orderTimerEndsAt && orderTimerEndsAt > now
-        ? orderTimerEndsAt
-        : now
-      setTimerNow(now)
-      setOrderTimerEndsAt(currentTimerEnd + cartServingTime * 60 * 1000)
       setCartItems([])
+      setCustomerDetails((current) => ({ ...current, tableNumber: '' }))
+      setTableAvailabilityRefresh((current) => current + 1)
+      setOrderConfirmation('Your order has been sent to CoffeeShot. The team can view your order and contact details in Online Orders.')
       return data
     } catch (error) {
       console.error('Failed to place order:', error)
       window.alert(error.message || 'Unable to place the order.')
       return null
+    } finally {
+      setIsSubmittingOrder(false)
     }
   }
 
@@ -465,9 +493,123 @@ const Description = () => {
               ))}
             </div>
           </div>
-          <div className="description-order-row">
-            <button className="description-order-button" type="button" onClick={placeOrder}>Order now <span aria-hidden="true">→</span></button>
-          </div>
+          <form
+            className="description-customer-form"
+            onSubmit={(event) => {
+              event.preventDefault()
+              placeOrder()
+            }}
+          >
+            <h3>Your details</h3>
+            <div className="description-customer-fields">
+              <label>
+                Name
+                <input
+                  type="text"
+                  autoComplete="name"
+                  value={customerDetails.name}
+                  onChange={(event) => setCustomerDetails({ ...customerDetails, name: event.target.value })}
+                  required
+                />
+              </label>
+              <label>
+                Email (optional)
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={customerDetails.email}
+                  onChange={(event) => setCustomerDetails({ ...customerDetails, email: event.target.value })}
+                />
+              </label>
+              <label>
+                Phone number
+                <div className="description-phone-input">
+                  <select
+                    aria-label="Country calling code"
+                    value={countryCode}
+                    onChange={(event) => setCountryCode(event.target.value)}
+                  >
+                    {phoneCountryCodes.map((country) => (
+                      <option key={country.value} value={country.value}>{country.label}</option>
+                    ))}
+                  </select>
+                  <input
+                    type="tel"
+                    autoComplete="tel-national"
+                    inputMode="numeric"
+                    pattern={`[0-9]{${Math.max(4, 7 - countryCode.replace(/\D/g, '').length)},${15 - countryCode.replace(/\D/g, '').length}}`}
+                    title="Enter your phone number without the country code."
+                    placeholder="Phone number"
+                    value={customerDetails.contactNumber}
+                    onChange={(event) => setCustomerDetails({
+                      ...customerDetails,
+                      contactNumber: event.target.value.replace(/\D/g, ''),
+                    })}
+                    required
+                  />
+                </div>
+              </label>
+              <label>
+                Table number
+                <select
+                  value={customerDetails.tableNumber}
+                  onChange={(event) => setCustomerDetails({ ...customerDetails, tableNumber: event.target.value })}
+                  disabled={isLoadingAvailableTables || Boolean(tableAvailabilityError) || availableTables.length === 0}
+                  required
+                >
+                  <option value="">
+                    {isLoadingAvailableTables
+                      ? 'Loading tables...'
+                      : availableTables.length
+                        ? 'Select an available table'
+                        : 'No tables available'}
+                  </option>
+                  {availableTables.map((tableNumber) => (
+                    <option key={tableNumber} value={tableNumber}>Table {tableNumber}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Number of guests
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={customerDetails.guestCount}
+                  onChange={(event) => setCustomerDetails({ ...customerDetails, guestCount: event.target.value })}
+                  required
+                />
+              </label>
+            </div>
+            {tableAvailabilityError && (
+              <p className="description-table-availability-error" role="alert">
+                {tableAvailabilityError}{' '}
+                <button
+                  type="button"
+                  onClick={() => setTableAvailabilityRefresh((current) => current + 1)}
+                >
+                  Try again
+                </button>
+              </p>
+            )}
+            {!isLoadingAvailableTables && !tableAvailabilityError && availableTables.length === 0 && (
+              <p role="status">No tables are available right now.</p>
+            )}
+            <div className="description-order-row">
+              <button
+                className="description-order-button"
+                type="submit"
+                disabled={
+                  isSubmittingOrder
+                  || isLoadingAvailableTables
+                  || Boolean(tableAvailabilityError)
+                  || availableTables.length === 0
+                }
+              >
+                {isSubmittingOrder ? 'Placing order...' : 'Order now'} <span aria-hidden="true">→</span>
+              </button>
+            </div>
+          </form>
         </section>
       )}
 
@@ -479,15 +621,8 @@ const Description = () => {
         </button>
       )}
 
-      {orderTimerEndsAt !== null && (
-        <section className={`description-order-timer${remainingServingSeconds === 0 ? ' is-complete' : ''}`} aria-labelledby="order-timer-title">
-          <p className="description-eyebrow">Order placed</p>
-          <h2 id="order-timer-title">Estimated total serving time</h2>
-          <strong role="timer" aria-label={`Time remaining: ${formatTimer(remainingServingSeconds)}`}>
-            {formatTimer(remainingServingSeconds)}
-          </strong>
-          <p>{remainingServingSeconds > 0 ? 'Countdown includes serving time for each order.' : 'Estimated serving time elapsed. Please check with café staff.'}</p>
-        </section>
+      {orderConfirmation && (
+        <p className="description-order-confirmation" role="status">{orderConfirmation}</p>
       )}
 
       <section className="description-reviews" aria-labelledby="reviews-title">

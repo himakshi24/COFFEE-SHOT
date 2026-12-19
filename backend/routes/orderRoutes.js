@@ -64,6 +64,33 @@
  *     responses:
  *       201:
  *         description: Order placed successfully; item prices are resolved from the menu
+ * /api/orders/available-tables:
+ *   get:
+ *     summary: Get table numbers that are not currently reserved
+ *     responses:
+ *       200:
+ *         description: Available table numbers only; no order or customer details are returned
+ * /api/orders/tables/release:
+ *   patch:
+ *     summary: Release synced table reservations (admin only)
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [tableNumbers]
+ *             properties:
+ *               tableNumbers:
+ *                 type: array
+ *                 items:
+ *                   type: integer
+ *                 example: [4, 5]
+ *     responses:
+ *       200:
+ *         description: Table reservations released
  * /api/orders/settle:
  *   post:
  *     summary: Place and settle a guest order
@@ -198,6 +225,10 @@
  *               status:
  *                 type: string
  *                 enum: [cart, held, placed, preparing, ready, completed]
+ *               tableNumber:
+ *                 type: string
+ *               guestCount:
+ *                 type: integer
  *               customerName:
  *                 type: string
  *               items:
@@ -215,6 +246,36 @@ const MenuItem = require('../models/MenuItem');
 const { protect, adminOnly } = require('../middleware/authMiddleware');
 const paymentMethods = new Set(['cash', 'upi']);
 const registerIdPattern = /^[a-f0-9-]{36}$/i;
+const tableNumbers = Array.from({ length: 20 }, (_, index) => index + 1);
+const reservationStatuses = ['placed', 'preparing', 'ready', 'completed'];
+
+const getTableNumbers = (tableNumber) => (
+  [...new Set((String(tableNumber || '').match(/\d+/g) || [])
+    .map(Number)
+    .filter((number) => tableNumbers.includes(number)))]
+);
+
+const isReservationReleased = (order) => {
+  if (!order.tableReservationReleasedAt) return false;
+  const releasedAt = new Date(order.tableReservationReleasedAt || 0).getTime();
+  const assignedAt = new Date(order.tableReservationUpdatedAt || order.createdAt || 0).getTime();
+  return Number.isFinite(releasedAt) && releasedAt >= assignedAt;
+};
+
+const getReservedTableNumbers = async (exceptOrderId) => {
+  const orders = await Order.find({
+    status: { $in: reservationStatuses },
+    ...(exceptOrderId ? { _id: { $ne: exceptOrderId } } : {}),
+  });
+  const reserved = new Set();
+
+  orders.forEach((order) => {
+    if (isReservationReleased(order)) return;
+    getTableNumbers(order.tableNumber).forEach((number) => reserved.add(number));
+  });
+
+  return reserved;
+};
 
 const validateOrderItems = async (items) => {
   if (!Array.isArray(items) || items.length === 0) {
@@ -298,6 +359,58 @@ router.get('/', protect, adminOnly, async (req, res) => {
   try {
     const orders = await Order.find().sort({ createdAt: -1 });
     return res.status(200).json({ success: true, data: orders });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.get('/online', protect, adminOnly, async (req, res) => {
+  try {
+    const orders = await Order.find({ registerId: null }).sort({ createdAt: -1 });
+    return res.status(200).json({ success: true, data: orders });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.get('/available-tables', async (req, res) => {
+  try {
+    const reserved = await getReservedTableNumbers();
+    const availableTables = tableNumbers.filter((number) => !reserved.has(number));
+    return res.status(200).json({ success: true, data: { availableTables } });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.patch('/tables/release', protect, adminOnly, async (req, res) => {
+  const { tableNumbers: requestedTables } = req.body;
+  if (
+    !Array.isArray(requestedTables)
+    || requestedTables.length === 0
+    || requestedTables.some((number) => !Number.isInteger(number) || !tableNumbers.includes(number))
+  ) {
+    return res.status(400).json({ success: false, message: 'Provide one or more valid table numbers from 1 to 20.' });
+  }
+
+  try {
+    const tablesToRelease = new Set(requestedTables);
+    const orders = await Order.find({ status: { $in: reservationStatuses } });
+    const matchingOrders = orders.filter((order) => (
+      !isReservationReleased(order)
+      && getTableNumbers(order.tableNumber).some((number) => tablesToRelease.has(number))
+    ));
+    const releasedAt = new Date();
+    await Promise.all(matchingOrders.map((order) => {
+      order.tableReservationReleasedAt = releasedAt;
+      return order.save();
+    }));
+
+    return res.status(200).json({
+      success: true,
+      message: 'Table availability synced successfully.',
+      data: { releasedOrders: matchingOrders.length, releasedAt: releasedAt.toISOString() },
+    });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -552,6 +665,18 @@ router.post('/settle', async (req, res) => {
 
   try {
     const validatedOrder = await validateOrderItems(items);
+    const normalizedTableNumber = String(tableNumber || '').trim().slice(0, 100);
+    const requestedTables = getTableNumbers(normalizedTableNumber);
+    if (requestedTables.length) {
+      const reservedTables = await getReservedTableNumbers();
+      const unavailableTable = requestedTables.find((number) => reservedTables.has(number));
+      if (unavailableTable) {
+        return res.status(409).json({
+          success: false,
+          message: `Table ${unavailableTable} is already reserved. Choose another available table.`,
+        });
+      }
+    }
     const normalizedPaymentSplits = isSplitPayment
       ? paymentSplits.map((split) => ({
         paymentMethod: split && split.paymentMethod,
@@ -587,7 +712,8 @@ router.post('/settle', async (req, res) => {
       customerName: String(customerName || 'Guest').trim() || 'Guest',
       customerEmail: normalizedEmail,
       contactNumber: normalizedContactNumber,
-      tableNumber: String(tableNumber || '').trim().slice(0, 100),
+      tableNumber: normalizedTableNumber,
+      tableReservationUpdatedAt: requestedTables.length ? new Date() : null,
       guestCount: normalizedGuestCount,
       ...validatedOrder,
       status: 'completed',
@@ -631,12 +757,25 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
     }
     const validatedOrder = await validateOrderItems(items);
+    const normalizedTableNumber = String(tableNumber || '').trim().slice(0, 30);
+    const requestedTables = getTableNumbers(normalizedTableNumber);
+    if (requestedTables.length) {
+      const reservedTables = await getReservedTableNumbers();
+      const unavailableTable = requestedTables.find((number) => reservedTables.has(number));
+      if (unavailableTable) {
+        return res.status(409).json({
+          success: false,
+          message: `Table ${unavailableTable} is already reserved. Choose another available table.`,
+        });
+      }
+    }
 
     const order = await Order.create({
       customerName: String(customerName || 'Guest').trim() || 'Guest',
       customerEmail: normalizedEmail,
       contactNumber: normalizedContactNumber,
-      tableNumber: String(tableNumber || '').trim().slice(0, 30),
+      tableNumber: normalizedTableNumber,
+      tableReservationUpdatedAt: requestedTables.length ? new Date() : null,
       guestCount: normalizedGuestCount,
       ...validatedOrder,
       status: 'placed',
@@ -655,7 +794,13 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', protect, adminOnly, async (req, res) => {
   try {
-    const { status, items = [], customerName } = req.body;
+    const {
+      status,
+      items = [],
+      customerName,
+      tableNumber,
+      guestCount,
+    } = req.body;
     const order = await Order.findById(req.params.id);
 
     if (!order) {
@@ -673,6 +818,35 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
 
     if (customerName) {
       order.customerName = String(customerName).trim() || 'Guest';
+    }
+
+    if (tableNumber !== undefined) {
+      if (typeof tableNumber !== 'string' || tableNumber.trim().length > 30) {
+        return res.status(400).json({ success: false, message: 'Table number must be a string of 30 characters or fewer.' });
+      }
+      const normalizedTableNumber = tableNumber.trim();
+      const requestedTables = getTableNumbers(normalizedTableNumber);
+      if (requestedTables.length) {
+        const reservedTables = await getReservedTableNumbers(order._id);
+        const unavailableTable = requestedTables.find((number) => reservedTables.has(number));
+        if (unavailableTable) {
+          return res.status(409).json({
+            success: false,
+            message: `Table ${unavailableTable} is already reserved. Choose another available table.`,
+          });
+        }
+      }
+      order.tableNumber = normalizedTableNumber;
+      order.tableReservationUpdatedAt = new Date();
+      order.tableReservationReleasedAt = null;
+    }
+
+    if (guestCount !== undefined) {
+      const normalizedGuestCount = normalizeGuestCount(guestCount);
+      if (Number.isNaN(normalizedGuestCount)) {
+        return res.status(400).json({ success: false, message: 'Guest count must be a positive whole number.' });
+      }
+      order.guestCount = normalizedGuestCount;
     }
 
     if (status) {

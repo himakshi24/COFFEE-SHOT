@@ -96,6 +96,7 @@ test('only admins can list or update orders', async (t) => {
 test('guest order placement uses canonical menu data and server-controlled status', async () => {
   let createdOrder;
   MenuItem.find = async () => menuItems;
+  Order.find = () => queryResult([]);
   Order.create = async (input) => {
     createdOrder = input;
     return input;
@@ -122,12 +123,159 @@ test('guest order placement uses canonical menu data and server-controlled statu
   assert.equal(createdOrder.customerEmail, 'customer@example.com');
   assert.equal(createdOrder.contactNumber, '+919876543210');
   assert.equal(createdOrder.tableNumber, '3, 4');
+  assert.ok(createdOrder.tableReservationUpdatedAt instanceof Date);
   assert.equal(createdOrder.guestCount, 5);
   assert.equal(createdOrder.totalAmount, 11);
   assert.deepEqual(createdOrder.items, [
     { itemId: 'item-1', name: 'Latte', price: 4.5, quantity: 2, image: '/latte.jpg' },
     { itemId: 'item-2', name: 'Tea', price: 2, quantity: 1, image: '/tea.jpg' },
   ]);
+});
+
+test('public table availability excludes reserved tables without returning order details', async (t) => {
+  Order.find = () => queryResult([
+    {
+      _id: 'private-order-id',
+      customerName: 'Private Customer',
+      status: 'placed',
+      tableNumber: '4',
+      createdAt: new Date(),
+      tableReservationReleasedAt: null,
+    },
+  ]);
+  const response = await request(baseUrl, 'GET', '/api/orders/available-tables');
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.data.data.availableTables, [
+    1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+  ]);
+  assert.equal(JSON.stringify(response.data).includes('Private Customer'), false);
+
+  await t.test('a synced reservation becomes available', async () => {
+    Order.find = () => queryResult([
+      {
+        status: 'placed',
+        tableNumber: '4',
+        createdAt: new Date('2025-01-01T00:00:00.000Z'),
+        tableReservationReleasedAt: new Date('2025-01-02T00:00:00.000Z'),
+      },
+    ]);
+    const syncedResponse = await request(baseUrl, 'GET', '/api/orders/available-tables');
+    assert.equal(syncedResponse.data.data.availableTables.includes(4), true);
+  });
+});
+
+test('guest orders cannot claim a table that is already reserved', async () => {
+  MenuItem.find = async () => menuItems;
+  Order.find = () => queryResult([{
+    status: 'placed',
+    tableNumber: '4',
+    createdAt: new Date(),
+    tableReservationReleasedAt: null,
+  }]);
+
+  const response = await request(baseUrl, 'POST', '/api/orders', {
+    body: {
+      tableNumber: '4',
+      items: [{ itemId: 'item-1', quantity: 1 }],
+    },
+  });
+
+  assert.equal(response.status, 409);
+  assert.match(response.data.message, /already reserved/i);
+});
+
+test('only admins can sync table releases, and synced tables become available', async (t) => {
+  const order = {
+    status: 'placed',
+    tableNumber: '4, 5',
+    createdAt: new Date('2025-01-01T00:00:00.000Z'),
+    tableReservationReleasedAt: null,
+    save: async function save() {},
+  };
+  Order.find = () => queryResult([order]);
+
+  await t.test('rejects unauthenticated release requests', async () => {
+    const response = await request(baseUrl, 'PATCH', '/api/orders/tables/release', {
+      body: { tableNumbers: [4] },
+    });
+    assert.equal(response.status, 401);
+  });
+
+  await t.test('admin releases the selected table reservation', async () => {
+    const response = await request(baseUrl, 'PATCH', '/api/orders/tables/release', {
+      token: makeToken('admin-id'),
+      body: { tableNumbers: [4] },
+    });
+    assert.equal(response.status, 200);
+    assert.ok(order.tableReservationReleasedAt instanceof Date);
+    assert.equal(response.data.data.releasedOrders, 1);
+    assert.ok(response.data.data.releasedAt);
+  });
+
+  await t.test('released reservation is no longer hidden from customers', async () => {
+    const response = await request(baseUrl, 'GET', '/api/orders/available-tables');
+    assert.equal(response.data.data.availableTables.includes(4), true);
+  });
+
+  await t.test('rejects invalid table numbers', async () => {
+    const response = await request(baseUrl, 'PATCH', '/api/orders/tables/release', {
+      token: makeToken('admin-id'),
+      body: { tableNumbers: [21] },
+    });
+    assert.equal(response.status, 400);
+  });
+});
+
+test('only admins can list online orders not assigned to a POS register', async (t) => {
+  let orderQuery;
+  Order.find = (query) => {
+    orderQuery = query;
+    return queryResult([{ _id: 'online-order-id' }]);
+  };
+
+  await t.test('rejects unauthenticated requests', async () => {
+    const response = await request(baseUrl, 'GET', '/api/orders/online');
+    assert.equal(response.status, 401);
+  });
+
+  await t.test('rejects non-admin users', async () => {
+    const response = await request(baseUrl, 'GET', '/api/orders/online', {
+      token: makeToken('user-id'),
+    });
+    assert.equal(response.status, 403);
+  });
+
+  await t.test('returns online orders to admins', async () => {
+    const response = await request(baseUrl, 'GET', '/api/orders/online', {
+      token: makeToken('admin-id'),
+    });
+
+    assert.equal(response.status, 200);
+    assert.deepEqual(orderQuery, { registerId: null });
+    assert.equal(response.data.data[0]._id, 'online-order-id');
+  });
+});
+
+test('admins can save an online order table assignment', async () => {
+  Order.find = () => queryResult([]);
+  const order = {
+    _id: 'online-order-id',
+    tableNumber: '',
+    guestCount: null,
+    save: async () => {},
+  };
+  Order.findById = async () => order;
+
+  const response = await request(baseUrl, 'PUT', '/api/orders/online-order-id', {
+    token: makeToken('admin-id'),
+    body: { tableNumber: '3, 4', guestCount: 6 },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(order.tableNumber, '3, 4');
+  assert.equal(order.guestCount, 6);
+  assert.ok(order.tableReservationUpdatedAt instanceof Date);
 });
 
 test('guest order placement rejects invalid optional contact details', async (t) => {
@@ -177,6 +325,7 @@ test('guest orders reject missing menu items and invalid quantities', async (t) 
 test('cashier can settle an order using canonical menu prices', async () => {
   let createdOrder;
   MenuItem.find = async () => menuItems;
+  Order.find = () => queryResult([]);
   Order.create = async (input) => {
     createdOrder = input;
     return input;
@@ -202,6 +351,7 @@ test('cashier can settle an order using canonical menu prices', async () => {
   assert.equal(createdOrder.customerEmail, 'sam@example.com');
   assert.equal(createdOrder.contactNumber, '+919876543210');
   assert.equal(createdOrder.tableNumber, '7');
+  assert.ok(createdOrder.tableReservationUpdatedAt instanceof Date);
   assert.equal(createdOrder.guestCount, 3);
   assert.deepEqual(createdOrder.paymentSplits, []);
   assert.ok(createdOrder.settledAt instanceof Date);
