@@ -42,6 +42,17 @@ const orderSchema = new mongoose.Schema(
       default: 'Guest',
       trim: true,
     },
+    customerEmail: {
+      type: String,
+      default: '',
+      trim: true,
+      lowercase: true,
+    },
+    contactNumber: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     items: {
       type: [orderItemSchema],
       default: [],
@@ -53,8 +64,32 @@ const orderSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['cart', 'placed', 'preparing', 'completed'],
+      enum: ['cart', 'held', 'placed', 'preparing', 'ready', 'completed'],
       default: 'cart',
+    },
+    tableNumber: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    paymentStatus: {
+      type: String,
+      enum: ['unpaid', 'paid'],
+      default: 'unpaid',
+    },
+    paymentMethod: {
+      type: String,
+      enum: ['cash', 'upi'],
+      default: null,
+    },
+    settledAt: {
+      type: Date,
+      default: null,
+    },
+    registerId: {
+      type: String,
+      default: null,
+      trim: true,
     },
   },
   { timestamps: true }

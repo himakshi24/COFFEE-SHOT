@@ -21,9 +21,24 @@
  *             properties:
  *               customerName:
  *                 type: string
+ *               customerEmail:
+ *                 type: string
+ *                 format: email
+ *               contactNumber:
+ *                 type: string
+ *               tableNumber:
+ *                 type: string
+ *               registerId:
+ *                 type: string
  *               status:
  *                 type: string
- *                 enum: [cart, placed, preparing, completed]
+ *                 enum: [cart, held, placed, preparing, ready, completed]
+ *               paymentMethod:
+ *                 type: string
+ *                 enum: [cash, upi]
+ *               paymentStatus:
+ *                 type: string
+ *                 enum: [unpaid, paid]
  *               items:
  *                 type: array
  *                 items:
@@ -47,6 +62,86 @@
  *     responses:
  *       201:
  *         description: Order placed successfully; item prices are resolved from the menu
+ * /api/orders/settle:
+ *   post:
+ *     summary: Place and settle a guest order
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [items, paymentMethod]
+ *             properties:
+ *               items:
+ *                 type: array
+ *                 items:
+ *                   type: object
+ *               paymentMethod:
+ *                 type: string
+ *                 enum: [cash, upi]
+ *     responses:
+ *       201:
+ *         description: Order settled successfully
+ * /api/orders/held:
+ *   get:
+ *     summary: List held orders for a register
+ *     parameters:
+ *       - in: query
+ *         name: registerId
+ *         required: true
+ *         schema:
+ *           type: string
+ *   post:
+ *     summary: Hold an order for a register
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [items, registerId]
+ *             properties:
+ *               items:
+ *                 type: array
+ *                 items:
+ *                   type: object
+ *               registerId:
+ *                 type: string
+ * /api/orders/held/{id}/resume:
+ *   post:
+ *     summary: Resume and remove a held order
+ * /api/orders/pos:
+ *   get:
+ *     summary: List orders created at a POS register
+ * /api/orders/pos/{id}/status:
+ *   patch:
+ *     summary: Update the pickup status of a POS order
+ * /api/orders/pos/{id}/payment-method:
+ *   patch:
+ *     summary: Update the payment method of a completed POS order
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [registerId, paymentMethod]
+ *             properties:
+ *               registerId:
+ *                 type: string
+ *               paymentMethod:
+ *                 type: string
+ *                 enum: [cash, upi]
+ *     responses:
+ *       200:
+ *         description: Payment method updated
+ * /api/orders/pos/{id}:
+ *   delete:
+ *     summary: Delete a POS order
+ * /api/orders/pos/{id}/items/{itemId}:
+ *   delete:
+ *     summary: Remove an item from a POS order
  * /api/orders/{id}:
  *   put:
  *     summary: Update an existing order (admin only)
@@ -67,7 +162,7 @@
  *             properties:
  *               status:
  *                 type: string
- *                 enum: [cart, placed, preparing, completed]
+ *                 enum: [cart, held, placed, preparing, ready, completed]
  *               customerName:
  *                 type: string
  *               items:
@@ -83,6 +178,63 @@ const router = express.Router();
 const Order = require('../models/Order');
 const MenuItem = require('../models/MenuItem');
 const { protect, adminOnly } = require('../middleware/authMiddleware');
+const paymentMethods = new Set(['cash', 'upi']);
+const registerIdPattern = /^[a-f0-9-]{36}$/i;
+
+const validateOrderItems = async (items) => {
+  if (!Array.isArray(items) || items.length === 0) {
+    const error = new Error('At least one menu item is required to create an order.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const itemIds = items.map((item) => String(item && (item.itemId || item.id || item._id) || ''));
+  if (itemIds.some((itemId) => !itemId)) {
+    const error = new Error('Every order item must reference a menu item.');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const menuItems = await MenuItem.find({ _id: { $in: [...new Set(itemIds)] } });
+  const menuItemsById = new Map(menuItems.map((item) => [String(item._id), item]));
+  const missingItemId = itemIds.find((itemId) => !menuItemsById.has(itemId));
+  if (missingItemId) {
+    const error = new Error('One or more menu items were not found.');
+    error.statusCode = 404;
+    throw error;
+  }
+
+  const normalizedItems = items.map((item, index) => {
+    const menuItem = menuItemsById.get(itemIds[index]);
+    const quantity = Number(item.quantity);
+    const price = Number(menuItem.price);
+
+    if (menuItem.isAvailable === false || !Number.isInteger(quantity) || quantity < 1) {
+      throw new Error('Order items must be available and have a positive whole-number quantity.');
+    }
+
+    if (!Number.isFinite(price) || price < 0) {
+      throw new Error('A menu item has an invalid price.');
+    }
+
+    return {
+      itemId: String(menuItem._id),
+      name: menuItem.name,
+      price,
+      quantity,
+      image: menuItem.image || '',
+    };
+  });
+
+  return {
+    items: normalizedItems,
+    totalAmount: normalizedItems.reduce((total, item) => total + item.price * item.quantity, 0),
+  };
+};
+
+const validateRegisterId = (registerId) => (
+  typeof registerId === 'string' && registerIdPattern.test(registerId)
+);
 
 const normalizeOrderItems = (items = []) => {
   return items.map((item) => {
@@ -108,66 +260,237 @@ router.get('/', protect, adminOnly, async (req, res) => {
   }
 });
 
-router.post('/', async (req, res) => {
+router.get('/held', async (req, res) => {
+  const { registerId } = req.query;
+  if (!validateRegisterId(registerId)) {
+    return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+  }
+
   try {
-    const { items = [], customerName = 'Guest' } = req.body;
+    const orders = await Order.find({ status: 'held', registerId }).sort({ createdAt: -1 });
+    return res.status(200).json({ success: true, data: orders });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
 
-    if (!Array.isArray(items) || items.length === 0) {
+router.get('/pos', async (req, res) => {
+  const { registerId } = req.query;
+  if (!validateRegisterId(registerId)) {
+    return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+  }
+
+  try {
+    const orders = await Order.find({ registerId }).sort({ createdAt: -1 });
+    return res.status(200).json({ success: true, data: orders });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+router.patch('/pos/:id/status', async (req, res) => {
+  const { registerId, status } = req.body;
+  if (!validateRegisterId(registerId)) {
+    return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+  }
+  if (!['ready', 'completed'].includes(status)) {
+    return res.status(400).json({ success: false, message: 'Status must be ready or completed.' });
+  }
+
+  try {
+    const order = await Order.findById(req.params.id);
+    if (!order || order.registerId !== registerId || !['placed', 'preparing', 'ready'].includes(order.status)) {
+      return res.status(404).json({ success: false, message: 'Active order not found.' });
+    }
+
+    order.status = status;
+    await order.save();
+    return res.status(200).json({ success: true, message: 'Order status updated.', data: order });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+router.patch('/pos/:id/payment-method', async (req, res) => {
+  const { registerId, paymentMethod } = req.body;
+  if (!validateRegisterId(registerId)) {
+    return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+  }
+  if (!paymentMethods.has(paymentMethod)) {
+    return res.status(400).json({ success: false, message: 'Payment method must be cash or upi.' });
+  }
+
+  try {
+    const order = await Order.findById(req.params.id);
+    if (!order || order.registerId !== registerId || order.status !== 'completed') {
+      return res.status(404).json({ success: false, message: 'Completed order not found.' });
+    }
+
+    order.paymentMethod = paymentMethod;
+    await order.save();
+    return res.status(200).json({ success: true, message: 'Payment method updated.', data: order });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+router.delete('/pos/:id/items/:itemId', async (req, res) => {
+  const { registerId } = req.body;
+  if (!validateRegisterId(registerId)) {
+    return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+  }
+
+  try {
+    const order = await Order.findById(req.params.id);
+    if (!order || order.registerId !== registerId || !['placed', 'preparing', 'ready'].includes(order.status)) {
+      return res.status(404).json({ success: false, message: 'Active order not found.' });
+    }
+
+    const remainingItems = order.items.filter((item) => item.itemId !== req.params.itemId);
+    if (remainingItems.length === order.items.length) {
+      return res.status(404).json({ success: false, message: 'Order item not found.' });
+    }
+    if (remainingItems.length === 0) {
       return res.status(400).json({
         success: false,
-        message: 'At least one menu item is required to create an order.',
+        message: 'An order must contain at least one item. Delete the order instead.',
       });
     }
 
-    const itemIds = items.map((item) => String(item && (item.itemId || item.id || item._id) || ''));
-    if (itemIds.some((itemId) => !itemId)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Every order item must reference a menu item.',
-      });
-    }
-
-    const menuItems = await MenuItem.find({ _id: { $in: [...new Set(itemIds)] } });
-    const menuItemsById = new Map(menuItems.map((item) => [String(item._id), item]));
-    const missingItemId = itemIds.find((itemId) => !menuItemsById.has(itemId));
-    if (missingItemId) {
-      return res.status(404).json({
-        success: false,
-        message: 'One or more menu items were not found.',
-      });
-    }
-
-    const normalizedItems = items.map((item, index) => {
-      const menuItem = menuItemsById.get(itemIds[index]);
-      const quantity = Number(item.quantity);
-      const price = Number(menuItem.price);
-
-      if (menuItem.isAvailable === false || !Number.isInteger(quantity) || quantity < 1) {
-        throw new Error('Order items must be available and have a positive whole-number quantity.');
-      }
-
-      if (!Number.isFinite(price) || price < 0) {
-        throw new Error('A menu item has an invalid price.');
-      }
-
-      return {
-        itemId: String(menuItem._id),
-        name: menuItem.name,
-        price,
-        quantity,
-        image: menuItem.image || '',
-      };
-    });
-    const totalAmount = normalizedItems.reduce(
+    order.items = remainingItems;
+    order.totalAmount = remainingItems.reduce(
       (total, item) => total + item.price * item.quantity,
       0
     );
+    await order.save();
+    return res.status(200).json({ success: true, message: 'Order item removed.', data: order });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+router.delete('/pos/:id', async (req, res) => {
+  const { registerId } = req.body;
+  if (!validateRegisterId(registerId)) {
+    return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+  }
+
+  try {
+    const order = await Order.findOneAndDelete({
+      _id: req.params.id,
+      registerId,
+    });
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found.' });
+    }
+    return res.status(200).json({ success: true, message: 'Order deleted.', data: order });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+router.post('/held', async (req, res) => {
+  const { items = [], registerId } = req.body;
+  if (!validateRegisterId(registerId)) {
+    return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+  }
+
+  try {
+    const validatedOrder = await validateOrderItems(items);
+    const order = await Order.create({
+      customerName: 'Guest',
+      ...validatedOrder,
+      status: 'held',
+      registerId,
+    });
+    return res.status(201).json({ success: true, message: 'Order held successfully.', data: order });
+  } catch (error) {
+    return res.status(error.statusCode || 400).json({ success: false, message: error.message });
+  }
+});
+
+router.post('/held/:id/resume', async (req, res) => {
+  const { registerId } = req.body;
+  if (!validateRegisterId(registerId)) {
+    return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+  }
+
+  try {
+    const order = await Order.findOneAndDelete({
+      _id: req.params.id,
+      status: 'held',
+      registerId,
+    });
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Held order not found.' });
+    }
+    return res.status(200).json({ success: true, message: 'Held order resumed.', data: order });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+router.post('/settle', async (req, res) => {
+  const { items = [], paymentMethod, registerId } = req.body;
+  if (!paymentMethods.has(paymentMethod)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Payment method must be cash or upi.',
+    });
+  }
+  if (registerId && !validateRegisterId(registerId)) {
+    return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+  }
+
+  try {
+    const validatedOrder = await validateOrderItems(items);
+    const order = await Order.create({
+      customerName: 'Guest',
+      ...validatedOrder,
+      status: 'completed',
+      paymentStatus: 'paid',
+      paymentMethod,
+      settledAt: new Date(),
+      ...(registerId ? { registerId } : {}),
+    });
+    return res.status(201).json({ success: true, message: 'Order settled successfully.', data: order });
+  } catch (error) {
+    return res.status(error.statusCode || 400).json({ success: false, message: error.message });
+  }
+});
+
+router.post('/', async (req, res) => {
+  try {
+    const {
+      items = [],
+      customerName = 'Guest',
+      customerEmail = '',
+      contactNumber = '',
+      registerId,
+      tableNumber = '',
+    } = req.body;
+    const normalizedEmail = String(customerEmail || '').trim().toLowerCase();
+    const normalizedContactNumber = String(contactNumber || '').replace(/[\s()-]/g, '');
+
+    if (normalizedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: 'A valid email address is required.' });
+    }
+    if (normalizedContactNumber && !/^\+[1-9]\d{6,14}$/.test(normalizedContactNumber)) {
+      return res.status(400).json({ success: false, message: 'A valid international contact number is required.' });
+    }
+    if (registerId && !validateRegisterId(registerId)) {
+      return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+    }
+    const validatedOrder = await validateOrderItems(items);
 
     const order = await Order.create({
       customerName: String(customerName || 'Guest').trim() || 'Guest',
-      items: normalizedItems,
-      totalAmount,
+      customerEmail: normalizedEmail,
+      contactNumber: normalizedContactNumber,
+      tableNumber: String(tableNumber || '').trim().slice(0, 30),
+      ...validatedOrder,
       status: 'placed',
+      ...(registerId ? { registerId } : {}),
     });
 
     return res.status(201).json({
@@ -176,7 +499,7 @@ router.post('/', async (req, res) => {
       data: order,
     });
   } catch (error) {
-    return res.status(400).json({ success: false, message: error.message });
+    return res.status(error.statusCode || 400).json({ success: false, message: error.message });
   }
 });
 

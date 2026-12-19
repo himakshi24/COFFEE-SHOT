@@ -28,6 +28,7 @@ const originals = {
   userFindById: User.findById,
   orderFind: Order.find,
   orderFindById: Order.findById,
+  orderFindOneAndDelete: Order.findOneAndDelete,
   orderCreate: Order.create,
   menuItemFind: MenuItem.find,
 };
@@ -42,6 +43,7 @@ after(async () => {
   User.findById = originals.userFindById;
   Order.find = originals.orderFind;
   Order.findById = originals.orderFindById;
+  Order.findOneAndDelete = originals.orderFindOneAndDelete;
   Order.create = originals.orderCreate;
   MenuItem.find = originals.menuItemFind;
 });
@@ -102,6 +104,8 @@ test('guest order placement uses canonical menu data and server-controlled statu
   const response = await request(baseUrl, 'POST', '/api/orders', {
     body: {
       customerName: '  Guest  ',
+      customerEmail: ' Customer@Example.com ',
+      contactNumber: '+91 (987) 654-3210',
       status: 'completed',
       items: [
         { itemId: 'item-1', name: 'Fake Latte', price: 0.01, quantity: 2, image: 'fake.jpg' },
@@ -113,11 +117,39 @@ test('guest order placement uses canonical menu data and server-controlled statu
   assert.equal(response.status, 201);
   assert.equal(createdOrder.status, 'placed');
   assert.equal(createdOrder.customerName, 'Guest');
+  assert.equal(createdOrder.customerEmail, 'customer@example.com');
+  assert.equal(createdOrder.contactNumber, '+919876543210');
   assert.equal(createdOrder.totalAmount, 11);
   assert.deepEqual(createdOrder.items, [
     { itemId: 'item-1', name: 'Latte', price: 4.5, quantity: 2, image: '/latte.jpg' },
     { itemId: 'item-2', name: 'Tea', price: 2, quantity: 1, image: '/tea.jpg' },
   ]);
+});
+
+test('guest order placement rejects invalid optional contact details', async (t) => {
+  MenuItem.find = async () => menuItems;
+
+  await t.test('invalid email', async () => {
+    const response = await request(baseUrl, 'POST', '/api/orders', {
+      body: {
+        customerEmail: 'not-an-email',
+        items: [{ itemId: 'item-1', quantity: 1 }],
+      },
+    });
+    assert.equal(response.status, 400);
+    assert.match(response.data.message, /valid email/i);
+  });
+
+  await t.test('invalid international phone number', async () => {
+    const response = await request(baseUrl, 'POST', '/api/orders', {
+      body: {
+        contactNumber: '12345',
+        items: [{ itemId: 'item-1', quantity: 1 }],
+      },
+    });
+    assert.equal(response.status, 400);
+    assert.match(response.data.message, /international contact number/i);
+  });
 });
 
 test('guest orders reject missing menu items and invalid quantities', async (t) => {
@@ -135,5 +167,189 @@ test('guest orders reject missing menu items and invalid quantities', async (t) 
       body: { items: [{ itemId: 'item-1', quantity: 1.5 }] },
     });
     assert.equal(response.status, 400);
+  });
+});
+
+test('cashier can settle an order using canonical menu prices', async () => {
+  let createdOrder;
+  MenuItem.find = async () => menuItems;
+  Order.create = async (input) => {
+    createdOrder = input;
+    return input;
+  };
+
+  const response = await request(baseUrl, 'POST', '/api/orders/settle', {
+    body: {
+      paymentMethod: 'upi',
+      items: [{ itemId: 'item-1', name: 'Incorrect name', price: 0.01, quantity: 2 }],
+    },
+  });
+
+  assert.equal(response.status, 201);
+  assert.equal(createdOrder.status, 'completed');
+  assert.equal(createdOrder.paymentStatus, 'paid');
+  assert.equal(createdOrder.paymentMethod, 'upi');
+  assert.ok(createdOrder.settledAt instanceof Date);
+  assert.equal(createdOrder.totalAmount, 9);
+  assert.equal(createdOrder.items[0].name, 'Latte');
+});
+
+test('settlement rejects unsupported payment methods', async () => {
+  const response = await request(baseUrl, 'POST', '/api/orders/settle', {
+    body: {
+      paymentMethod: 'card',
+      items: [{ itemId: 'item-1', quantity: 1 }],
+    },
+  });
+
+  assert.equal(response.status, 400);
+  assert.match(response.data.message, /cash or upi/i);
+});
+
+test('held orders are scoped to a register and can be resumed once', async (t) => {
+  const registerId = 'c2bc14e0-8be8-44b9-9d2d-e1d6e3443db4';
+  const heldOrder = { _id: 'held-id', status: 'held', registerId };
+
+  await t.test('creates a held order', async () => {
+    MenuItem.find = async () => [menuItems[0]];
+    Order.create = async (input) => {
+      Object.assign(heldOrder, input);
+      return heldOrder;
+    };
+
+    const response = await request(baseUrl, 'POST', '/api/orders/held', {
+      body: {
+        registerId,
+        items: [{ itemId: 'item-1', quantity: 1 }],
+      },
+    });
+
+    assert.equal(response.status, 201);
+    assert.equal(heldOrder.status, 'held');
+    assert.equal(heldOrder.registerId, registerId);
+  });
+
+  await t.test('requires a valid register ID to list held orders', async () => {
+    Order.find = (query) => queryResult(query.registerId === registerId ? [heldOrder] : []);
+    const response = await request(baseUrl, 'GET', `/api/orders/held?registerId=${registerId}`);
+    assert.equal(response.status, 200);
+    assert.equal(response.data.data.length, 1);
+
+    const invalidResponse = await request(baseUrl, 'GET', '/api/orders/held?registerId=other-register');
+    assert.equal(invalidResponse.status, 400);
+  });
+
+  await t.test('resumes only a held order owned by the register', async () => {
+    let resumeQuery;
+    Order.findOneAndDelete = async (query) => {
+      resumeQuery = query;
+      return query.registerId === registerId ? heldOrder : null;
+    };
+
+    const response = await request(baseUrl, 'POST', '/api/orders/held/held-id/resume', {
+      body: { registerId },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(resumeQuery.status, 'held');
+    assert.equal(resumeQuery.registerId, registerId);
+
+    const otherRegisterResponse = await request(baseUrl, 'POST', '/api/orders/held/held-id/resume', {
+      body: { registerId: '11111111-1111-4111-8111-111111111111' },
+    });
+    assert.equal(otherRegisterResponse.status, 404);
+  });
+});
+
+test('POS order routes scope, update, and delete register orders', async (t) => {
+  const registerId = 'c2bc14e0-8be8-44b9-9d2d-e1d6e3443db4';
+  const order = {
+    _id: 'pos-order-id',
+    registerId,
+    status: 'placed',
+    totalAmount: 11,
+    items: [
+      { itemId: 'item-1', name: 'Latte', price: 4.5, quantity: 2 },
+      { itemId: 'item-2', name: 'Tea', price: 2, quantity: 1 },
+    ],
+    save: async () => {},
+  };
+
+  await t.test('lists orders only for a valid register ID', async () => {
+    let orderQuery;
+    Order.find = (query) => {
+      orderQuery = query;
+      return queryResult([order]);
+    };
+
+    const response = await request(baseUrl, 'GET', `/api/orders/pos?registerId=${registerId}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(orderQuery, { registerId });
+
+    const invalidResponse = await request(baseUrl, 'GET', '/api/orders/pos?registerId=invalid');
+    assert.equal(invalidResponse.status, 400);
+  });
+
+  await t.test('updates active order pickup status and scopes it to its register', async () => {
+    Order.findById = async () => order;
+    const response = await request(baseUrl, 'PATCH', '/api/orders/pos/pos-order-id/status', {
+      body: { registerId, status: 'ready' },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(order.status, 'ready');
+
+    const wrongRegisterResponse = await request(baseUrl, 'PATCH', '/api/orders/pos/pos-order-id/status', {
+      body: { registerId: '11111111-1111-4111-8111-111111111111', status: 'completed' },
+    });
+    assert.equal(wrongRegisterResponse.status, 404);
+  });
+
+  await t.test('updates the payment method on a completed order', async () => {
+    order.status = 'completed';
+    order.paymentStatus = 'unpaid';
+    Order.findById = async () => order;
+
+    const response = await request(baseUrl, 'PATCH', '/api/orders/pos/pos-order-id/payment-method', {
+      body: { registerId, paymentMethod: 'upi' },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(order.paymentMethod, 'upi');
+    assert.equal(order.paymentStatus, 'unpaid');
+
+    const wrongRegisterResponse = await request(baseUrl, 'PATCH', '/api/orders/pos/pos-order-id/payment-method', {
+      body: { registerId: '11111111-1111-4111-8111-111111111111', paymentMethod: 'cash' },
+    });
+    assert.equal(wrongRegisterResponse.status, 404);
+    assert.equal(order.paymentMethod, 'upi');
+
+    const invalidResponse = await request(baseUrl, 'PATCH', '/api/orders/pos/pos-order-id/payment-method', {
+      body: { registerId, paymentMethod: 'card' },
+    });
+    assert.equal(invalidResponse.status, 400);
+  });
+
+  await t.test('removes items and recalculates totals without emptying the order', async () => {
+    order.status = 'ready';
+    Order.findById = async () => order;
+    const response = await request(baseUrl, 'DELETE', '/api/orders/pos/pos-order-id/items/item-2', {
+      body: { registerId },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(order.items.length, 1);
+    assert.equal(order.totalAmount, 9);
+
+    const lastItemResponse = await request(baseUrl, 'DELETE', '/api/orders/pos/pos-order-id/items/item-1', {
+      body: { registerId },
+    });
+    assert.equal(lastItemResponse.status, 400);
+  });
+
+  await t.test('deletes an order only for its register', async () => {
+    Order.findOneAndDelete = async (query) => (
+      query.registerId === registerId ? order : null
+    );
+    const response = await request(baseUrl, 'DELETE', '/api/orders/pos/pos-order-id', {
+      body: { registerId },
+    });
+    assert.equal(response.status, 200);
   });
 });
