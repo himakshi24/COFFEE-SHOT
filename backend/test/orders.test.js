@@ -106,6 +106,8 @@ test('guest order placement uses canonical menu data and server-controlled statu
       customerName: '  Guest  ',
       customerEmail: ' Customer@Example.com ',
       contactNumber: '+91 (987) 654-3210',
+      tableNumber: '3, 4',
+      guestCount: 5,
       status: 'completed',
       items: [
         { itemId: 'item-1', name: 'Fake Latte', price: 0.01, quantity: 2, image: 'fake.jpg' },
@@ -119,6 +121,8 @@ test('guest order placement uses canonical menu data and server-controlled statu
   assert.equal(createdOrder.customerName, 'Guest');
   assert.equal(createdOrder.customerEmail, 'customer@example.com');
   assert.equal(createdOrder.contactNumber, '+919876543210');
+  assert.equal(createdOrder.tableNumber, '3, 4');
+  assert.equal(createdOrder.guestCount, 5);
   assert.equal(createdOrder.totalAmount, 11);
   assert.deepEqual(createdOrder.items, [
     { itemId: 'item-1', name: 'Latte', price: 4.5, quantity: 2, image: '/latte.jpg' },
@@ -183,6 +187,8 @@ test('cashier can settle an order using canonical menu prices', async () => {
       customerName: '  Sam Guest ',
       customerEmail: ' Sam@Example.com ',
       contactNumber: '+91 (987) 654-3210',
+      tableNumber: '7',
+      guestCount: 3,
       paymentMethod: 'upi',
       items: [{ itemId: 'item-1', name: 'Incorrect name', price: 0.01, quantity: 2 }],
     },
@@ -195,6 +201,8 @@ test('cashier can settle an order using canonical menu prices', async () => {
   assert.equal(createdOrder.customerName, 'Sam Guest');
   assert.equal(createdOrder.customerEmail, 'sam@example.com');
   assert.equal(createdOrder.contactNumber, '+919876543210');
+  assert.equal(createdOrder.tableNumber, '7');
+  assert.equal(createdOrder.guestCount, 3);
   assert.deepEqual(createdOrder.paymentSplits, []);
   assert.ok(createdOrder.settledAt instanceof Date);
   assert.equal(createdOrder.totalAmount, 9);
@@ -274,6 +282,8 @@ test('held orders are scoped to a register and can be resumed once', async (t) =
         customerName: '  Sam Guest  ',
         customerEmail: ' Sam@Example.com ',
         contactNumber: '+91 (987) 654-3210',
+        tableNumber: '2, 3',
+        guestCount: 4,
         items: [{ itemId: 'item-1', quantity: 1 }],
       },
     });
@@ -284,6 +294,8 @@ test('held orders are scoped to a register and can be resumed once', async (t) =
     assert.equal(heldOrder.customerName, 'Sam Guest');
     assert.equal(heldOrder.customerEmail, 'sam@example.com');
     assert.equal(heldOrder.contactNumber, '+919876543210');
+    assert.equal(heldOrder.tableNumber, '2, 3');
+    assert.equal(heldOrder.guestCount, 4);
   });
 
   await t.test('rejects invalid customer email or contact number', async () => {
@@ -304,6 +316,18 @@ test('held orders are scoped to a register and can be resumed once', async (t) =
       },
     });
     assert.equal(invalidContactResponse.status, 400);
+  });
+
+  await t.test('rejects a non-positive or fractional guest count', async () => {
+    const response = await request(baseUrl, 'POST', '/api/orders/held', {
+      body: {
+        registerId,
+        guestCount: 1.5,
+        items: [{ itemId: 'item-1', quantity: 1 }],
+      },
+    });
+    assert.equal(response.status, 400);
+    assert.match(response.data.message, /positive whole number/i);
   });
 
   await t.test('requires a valid register ID to list held orders', async () => {

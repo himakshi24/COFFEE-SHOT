@@ -88,6 +88,11 @@ const orderSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    guestCount: {
+      type: Number,
+      min: 1,
+      default: null,
+    },
     paymentStatus: {
       type: String,
       enum: ['unpaid', 'paid'],

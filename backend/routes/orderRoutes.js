@@ -28,6 +28,8 @@
  *                 type: string
  *               tableNumber:
  *                 type: string
+ *               guestCount:
+ *                 type: integer
  *               registerId:
  *                 type: string
  *               status:
@@ -98,6 +100,10 @@
  *                 format: email
  *               contactNumber:
  *                 type: string
+ *               tableNumber:
+ *                 type: string
+ *               guestCount:
+ *                 type: integer
  *     responses:
  *       201:
  *         description: Order settled successfully
@@ -133,6 +139,10 @@
  *                 format: email
  *               contactNumber:
  *                 type: string
+ *               tableNumber:
+ *                 type: string
+ *               guestCount:
+ *                 type: integer
  * /api/orders/held/{id}/resume:
  *   post:
  *     summary: Resume and remove a held order
@@ -260,6 +270,14 @@ const validateOrderItems = async (items) => {
 const validateRegisterId = (registerId) => (
   typeof registerId === 'string' && registerIdPattern.test(registerId)
 );
+
+const normalizeGuestCount = (guestCount) => {
+  if (guestCount === undefined || guestCount === null || guestCount === '') return null;
+  const parsedGuestCount = Number(guestCount);
+  return Number.isInteger(parsedGuestCount) && parsedGuestCount > 0
+    ? parsedGuestCount
+    : NaN;
+};
 
 const normalizeOrderItems = (items = []) => {
   return items.map((item) => {
@@ -422,6 +440,8 @@ router.post('/held', async (req, res) => {
     customerName = 'Guest',
     customerEmail = '',
     contactNumber = '',
+    tableNumber = '',
+    guestCount,
   } = req.body;
   if (!validateRegisterId(registerId)) {
     return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
@@ -435,6 +455,10 @@ router.post('/held', async (req, res) => {
   if (normalizedContactNumber && !/^\+[1-9]\d{6,14}$/.test(normalizedContactNumber)) {
     return res.status(400).json({ success: false, message: 'A valid international contact number is required.' });
   }
+  const normalizedGuestCount = normalizeGuestCount(guestCount);
+  if (Number.isNaN(normalizedGuestCount)) {
+    return res.status(400).json({ success: false, message: 'Guest count must be a positive whole number.' });
+  }
 
   try {
     const validatedOrder = await validateOrderItems(items);
@@ -442,6 +466,8 @@ router.post('/held', async (req, res) => {
       customerName: String(customerName || 'Guest').trim() || 'Guest',
       customerEmail: normalizedEmail,
       contactNumber: normalizedContactNumber,
+      tableNumber: String(tableNumber || '').trim().slice(0, 100),
+      guestCount: normalizedGuestCount,
       ...validatedOrder,
       status: 'held',
       registerId,
@@ -482,6 +508,8 @@ router.post('/settle', async (req, res) => {
     customerName = 'Guest',
     customerEmail = '',
     contactNumber = '',
+    tableNumber = '',
+    guestCount,
   } = req.body;
   const isSplitPayment = paymentMethod === 'split';
   if (!Array.isArray(paymentSplits)) {
@@ -516,6 +544,10 @@ router.post('/settle', async (req, res) => {
   }
   if (normalizedContactNumber && !/^\+[1-9]\d{6,14}$/.test(normalizedContactNumber)) {
     return res.status(400).json({ success: false, message: 'A valid international contact number is required.' });
+  }
+  const normalizedGuestCount = normalizeGuestCount(guestCount);
+  if (Number.isNaN(normalizedGuestCount)) {
+    return res.status(400).json({ success: false, message: 'Guest count must be a positive whole number.' });
   }
 
   try {
@@ -555,6 +587,8 @@ router.post('/settle', async (req, res) => {
       customerName: String(customerName || 'Guest').trim() || 'Guest',
       customerEmail: normalizedEmail,
       contactNumber: normalizedContactNumber,
+      tableNumber: String(tableNumber || '').trim().slice(0, 100),
+      guestCount: normalizedGuestCount,
       ...validatedOrder,
       status: 'completed',
       paymentStatus: 'paid',
@@ -578,6 +612,7 @@ router.post('/', async (req, res) => {
       contactNumber = '',
       registerId,
       tableNumber = '',
+      guestCount,
     } = req.body;
     const normalizedEmail = String(customerEmail || '').trim().toLowerCase();
     const normalizedContactNumber = String(contactNumber || '').replace(/[\s()-]/g, '');
@@ -587,6 +622,10 @@ router.post('/', async (req, res) => {
     }
     if (normalizedContactNumber && !/^\+[1-9]\d{6,14}$/.test(normalizedContactNumber)) {
       return res.status(400).json({ success: false, message: 'A valid international contact number is required.' });
+    }
+    const normalizedGuestCount = normalizeGuestCount(guestCount);
+    if (Number.isNaN(normalizedGuestCount)) {
+      return res.status(400).json({ success: false, message: 'Guest count must be a positive whole number.' });
     }
     if (registerId && !validateRegisterId(registerId)) {
       return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
@@ -598,6 +637,7 @@ router.post('/', async (req, res) => {
       customerEmail: normalizedEmail,
       contactNumber: normalizedContactNumber,
       tableNumber: String(tableNumber || '').trim().slice(0, 30),
+      guestCount: normalizedGuestCount,
       ...validatedOrder,
       status: 'placed',
       ...(registerId ? { registerId } : {}),
