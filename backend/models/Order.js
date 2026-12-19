@@ -92,6 +92,10 @@ const orderSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    tableReservationAssignedAt: {
+      type: Date,
+      default: null,
+    },
     tableReservationReleasedAt: {
       type: Date,
       default: null,

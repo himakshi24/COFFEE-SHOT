@@ -229,7 +229,24 @@
  *                 type: string
  *               guestCount:
  *                 type: integer
+ *               registerId:
+ *                 type: string
+ *               paymentStatus:
+ *                 type: string
+ *                 enum: [unpaid, paid]
+ *               paymentMethod:
+ *                 type: string
+ *                 enum: [cash, upi, split]
+ *               paymentSplits:
+ *                 type: array
+ *                 items:
+ *                   type: object
  *               customerName:
+ *                 type: string
+ *               customerEmail:
+ *                 type: string
+ *                 format: email
+ *               contactNumber:
  *                 type: string
  *               items:
  *                 type: array
@@ -798,8 +815,14 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
       status,
       items = [],
       customerName,
+      customerEmail,
+      contactNumber,
       tableNumber,
       guestCount,
+      registerId,
+      paymentStatus,
+      paymentMethod,
+      paymentSplits,
     } = req.body;
     const order = await Order.findById(req.params.id);
 
@@ -820,6 +843,22 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
       order.customerName = String(customerName).trim() || 'Guest';
     }
 
+    if (customerEmail !== undefined) {
+      const normalizedEmail = String(customerEmail || '').trim().toLowerCase();
+      if (normalizedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        return res.status(400).json({ success: false, message: 'A valid email address is required.' });
+      }
+      order.customerEmail = normalizedEmail;
+    }
+
+    if (contactNumber !== undefined) {
+      const normalizedContactNumber = String(contactNumber || '').replace(/[\s()-]/g, '');
+      if (normalizedContactNumber && !/^\+[1-9]\d{6,14}$/.test(normalizedContactNumber)) {
+        return res.status(400).json({ success: false, message: 'A valid international contact number is required.' });
+      }
+      order.contactNumber = normalizedContactNumber;
+    }
+
     if (tableNumber !== undefined) {
       if (typeof tableNumber !== 'string' || tableNumber.trim().length > 30) {
         return res.status(400).json({ success: false, message: 'Table number must be a string of 30 characters or fewer.' });
@@ -838,6 +877,9 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
       }
       order.tableNumber = normalizedTableNumber;
       order.tableReservationUpdatedAt = new Date();
+      order.tableReservationAssignedAt = getTableNumbers(normalizedTableNumber).length
+        ? new Date()
+        : null;
       order.tableReservationReleasedAt = null;
     }
 
@@ -851,6 +893,64 @@ router.put('/:id', protect, adminOnly, async (req, res) => {
 
     if (status) {
       order.status = status;
+    }
+
+    if (registerId !== undefined) {
+      if (registerId !== null && !validateRegisterId(registerId)) {
+        return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+      }
+      order.registerId = registerId || null;
+    }
+
+    if (paymentMethod !== undefined) {
+      if (!paymentMethods.has(paymentMethod) && paymentMethod !== 'split') {
+        return res.status(400).json({ success: false, message: 'A valid payment method is required.' });
+      }
+      order.paymentMethod = paymentMethod;
+    }
+
+    if (paymentSplits !== undefined) {
+      if (!Array.isArray(paymentSplits)) {
+        return res.status(400).json({ success: false, message: 'Payment splits must be an array.' });
+      }
+      const normalizedPaymentSplits = paymentSplits.map((split) => ({
+        paymentMethod: split && split.paymentMethod,
+        amount: Number(split && split.amount),
+      }));
+      if (normalizedPaymentSplits.some((split) => (
+        !paymentMethods.has(split.paymentMethod)
+        || !Number.isFinite(split.amount)
+        || split.amount <= 0
+        || Math.abs(split.amount * 100 - Math.round(split.amount * 100)) > 1e-8
+      ))) {
+        return res.status(400).json({ success: false, message: 'Payment splits must use valid methods and positive amounts with up to two decimals.' });
+      }
+      order.paymentSplits = normalizedPaymentSplits;
+    }
+
+    if (paymentMethod === 'split') {
+      const paymentTotalCents = order.paymentSplits.reduce(
+        (sum, split) => sum + Math.round(split.amount * 100),
+        0
+      );
+      if (
+        order.paymentSplits.length < 2
+        || paymentTotalCents !== Math.round(order.totalAmount * 100)
+      ) {
+        return res.status(400).json({ success: false, message: 'Split payment amounts must equal the order total.' });
+      }
+    }
+
+    if (paymentStatus !== undefined) {
+      if (!['unpaid', 'paid'].includes(paymentStatus)) {
+        return res.status(400).json({ success: false, message: 'A valid payment status is required.' });
+      }
+      order.paymentStatus = paymentStatus;
+      order.settledAt = paymentStatus === 'paid' ? new Date() : null;
+    }
+
+    if (paymentStatus === 'paid' && !order.paymentMethod) {
+      return res.status(400).json({ success: false, message: 'A payment method is required for a paid order.' });
     }
 
     await order.save();

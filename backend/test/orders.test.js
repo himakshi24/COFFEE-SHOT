@@ -269,13 +269,81 @@ test('admins can save an online order table assignment', async () => {
 
   const response = await request(baseUrl, 'PUT', '/api/orders/online-order-id', {
     token: makeToken('admin-id'),
-    body: { tableNumber: '3, 4', guestCount: 6 },
+    body: {
+      tableNumber: '3, 4',
+      guestCount: 6,
+      registerId: 'c2bc14e0-8be8-44b9-9d2d-e1d6e3443db4',
+    },
   });
 
   assert.equal(response.status, 200);
   assert.equal(order.tableNumber, '3, 4');
   assert.equal(order.guestCount, 6);
+  assert.equal(order.registerId, 'c2bc14e0-8be8-44b9-9d2d-e1d6e3443db4');
   assert.ok(order.tableReservationUpdatedAt instanceof Date);
+  assert.ok(order.tableReservationAssignedAt instanceof Date);
+});
+
+test('admins can settle or hold an online order on its existing record', async (t) => {
+  const registerId = 'c2bc14e0-8be8-44b9-9d2d-e1d6e3443db4';
+  Order.find = () => queryResult([]);
+
+  await t.test('settles the online order with split payments', async () => {
+    const order = {
+      _id: 'online-order-id',
+      status: 'placed',
+      totalAmount: 10,
+      paymentStatus: 'unpaid',
+      paymentMethod: null,
+      paymentSplits: [],
+      save: async () => {},
+    };
+    Order.findById = async () => order;
+
+    const response = await request(baseUrl, 'PUT', '/api/orders/online-order-id', {
+      token: makeToken('admin-id'),
+      body: {
+        status: 'completed',
+        registerId,
+        paymentStatus: 'paid',
+        paymentMethod: 'split',
+        paymentSplits: [
+          { paymentMethod: 'cash', amount: 4 },
+          { paymentMethod: 'upi', amount: 6 },
+        ],
+      },
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(order.status, 'completed');
+    assert.equal(order.registerId, registerId);
+    assert.equal(order.paymentStatus, 'paid');
+    assert.equal(order.paymentMethod, 'split');
+    assert.deepEqual(order.paymentSplits, [
+      { paymentMethod: 'cash', amount: 4 },
+      { paymentMethod: 'upi', amount: 6 },
+    ]);
+    assert.ok(order.settledAt instanceof Date);
+  });
+
+  await t.test('holds the online order on its existing record', async () => {
+    const order = {
+      _id: 'online-order-id',
+      status: 'placed',
+      tableNumber: '2',
+      save: async () => {},
+    };
+    Order.findById = async () => order;
+
+    const response = await request(baseUrl, 'PUT', '/api/orders/online-order-id', {
+      token: makeToken('admin-id'),
+      body: { status: 'held', registerId },
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(order.status, 'held');
+    assert.equal(order.registerId, registerId);
+  });
 });
 
 test('guest order placement rejects invalid optional contact details', async (t) => {
