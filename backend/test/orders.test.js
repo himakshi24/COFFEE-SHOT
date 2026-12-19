@@ -220,6 +220,9 @@ test('held orders are scoped to a register and can be resumed once', async (t) =
     const response = await request(baseUrl, 'POST', '/api/orders/held', {
       body: {
         registerId,
+        customerName: '  Sam Guest  ',
+        customerEmail: ' Sam@Example.com ',
+        contactNumber: '+91 (987) 654-3210',
         items: [{ itemId: 'item-1', quantity: 1 }],
       },
     });
@@ -227,6 +230,29 @@ test('held orders are scoped to a register and can be resumed once', async (t) =
     assert.equal(response.status, 201);
     assert.equal(heldOrder.status, 'held');
     assert.equal(heldOrder.registerId, registerId);
+    assert.equal(heldOrder.customerName, 'Sam Guest');
+    assert.equal(heldOrder.customerEmail, 'sam@example.com');
+    assert.equal(heldOrder.contactNumber, '+919876543210');
+  });
+
+  await t.test('rejects invalid customer email or contact number', async () => {
+    const invalidEmailResponse = await request(baseUrl, 'POST', '/api/orders/held', {
+      body: {
+        registerId,
+        customerEmail: 'invalid-email',
+        items: [{ itemId: 'item-1', quantity: 1 }],
+      },
+    });
+    assert.equal(invalidEmailResponse.status, 400);
+
+    const invalidContactResponse = await request(baseUrl, 'POST', '/api/orders/held', {
+      body: {
+        registerId,
+        contactNumber: '12345',
+        items: [{ itemId: 'item-1', quantity: 1 }],
+      },
+    });
+    assert.equal(invalidContactResponse.status, 400);
   });
 
   await t.test('requires a valid register ID to list held orders', async () => {

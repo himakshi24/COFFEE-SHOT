@@ -108,6 +108,13 @@
  *                   type: object
  *               registerId:
  *                 type: string
+ *               customerName:
+ *                 type: string
+ *               customerEmail:
+ *                 type: string
+ *                 format: email
+ *               contactNumber:
+ *                 type: string
  * /api/orders/held/{id}/resume:
  *   post:
  *     summary: Resume and remove a held order
@@ -390,15 +397,32 @@ router.delete('/pos/:id', async (req, res) => {
 });
 
 router.post('/held', async (req, res) => {
-  const { items = [], registerId } = req.body;
+  const {
+    items = [],
+    registerId,
+    customerName = 'Guest',
+    customerEmail = '',
+    contactNumber = '',
+  } = req.body;
   if (!validateRegisterId(registerId)) {
     return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+  }
+
+  const normalizedEmail = String(customerEmail || '').trim().toLowerCase();
+  const normalizedContactNumber = String(contactNumber || '').replace(/[\s()-]/g, '');
+  if (normalizedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+    return res.status(400).json({ success: false, message: 'A valid email address is required.' });
+  }
+  if (normalizedContactNumber && !/^\+[1-9]\d{6,14}$/.test(normalizedContactNumber)) {
+    return res.status(400).json({ success: false, message: 'A valid international contact number is required.' });
   }
 
   try {
     const validatedOrder = await validateOrderItems(items);
     const order = await Order.create({
-      customerName: 'Guest',
+      customerName: String(customerName || 'Guest').trim() || 'Guest',
+      customerEmail: normalizedEmail,
+      contactNumber: normalizedContactNumber,
       ...validatedOrder,
       status: 'held',
       registerId,
