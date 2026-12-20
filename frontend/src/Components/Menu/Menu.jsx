@@ -3,6 +3,10 @@ import { Link, useNavigate } from 'react-router-dom'
 import './Menu.css'
 
 const API_URL = process.env.REACT_APP_API_URL || 'https://coffee-shot-production.up.railway.app/api'
+const formatPrice = (price) => new Intl.NumberFormat('en-IN', {
+  maximumFractionDigits: 2,
+}).format(Number(price) || 0)
+const getPriceValue = (price) => Number(String(price).replace(/[^0-9.]/g, ''))
 const mockBannerOffer = {
   title: 'A little coffee. A better pause.',
   detail: 'A preview of the good things waiting at Coffee Shot.',
@@ -29,7 +33,10 @@ const MenuCard = ({ item }) => (
       <div className="menu-card-body">
         <div className="menu-card-heading">
           <h3>{item.name}</h3>
-          <strong>{item.price}</strong>
+          <div className="menu-card-prices">
+            {item.discountPercent > 0 && <del>{item.originalPrice}</del>}
+            <strong>{item.price}</strong>
+          </div>
         </div>
         <p>{item.description}</p>
         <div className="menu-card-meta">
@@ -69,24 +76,37 @@ const Menu = () => {
 
         const normalizedMenuItems = Array.isArray(menuData?.data) ? menuData.data
           .filter((item) => item.isAvailable !== false)
-          .map((item) => ({
-            id: item._id || item.id,
-            name: item.name,
-            category: item.category || 'Menu',
-            description: item.description,
-            price: `₹${Number(item.price || 0)}`,
-            time: item.time || '15 min',
-            rating: String(item.rating || '4.5'),
-            image: item.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=900&q=85',
-            recommended: Boolean(item.recommended),
-            offerLabel: item.menuOffer?.title || '',
-            offerDiscount: item.menuOffer?.discountPercent || '',
-            filters: {
-              vegetarian: item.vegetarian ?? true,
-              offer: item.offer || 'deal-of-the-day',
-              collection: item.collection || 'new-to-you',
-            },
-          })) : []
+          .map((item) => {
+            const originalPrice = Number(item.price || 0)
+            const requestedDiscount = Number(item.menuOffer?.discountPercent || 0)
+            const discountPercent = requestedDiscount >= 1 && requestedDiscount <= 100
+              ? requestedDiscount
+              : 0
+            const price = discountPercent
+              ? Math.round(originalPrice * (100 - discountPercent)) / 100
+              : originalPrice
+
+            return {
+              id: item._id || item.id,
+              name: item.name,
+              category: item.category || 'Menu',
+              description: item.description,
+              price: `₹${formatPrice(price)}`,
+              originalPrice: `₹${formatPrice(originalPrice)}`,
+              discountPercent,
+              time: item.time || '15 min',
+              rating: String(item.rating || '4.5'),
+              image: item.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=900&q=85',
+              recommended: Boolean(item.recommended),
+              offerLabel: item.menuOffer?.title || '',
+              offerDiscount: discountPercent || '',
+              filters: {
+                vegetarian: item.vegetarian ?? true,
+                offer: item.offer || 'deal-of-the-day',
+                collection: item.collection || 'new-to-you',
+              },
+            }
+          }) : []
 
         menuItems = normalizedMenuItems
         setMenuList(normalizedMenuItems)
@@ -134,7 +154,7 @@ const Menu = () => {
       const matchesVegetarian = !vegetarianOnly || item.filters.vegetarian
       const matchesRating = ratingFilter === 'all' || Number(item.rating) >= Number(ratingFilter)
       const matchesOffer = offerFilter === 'all' || item.filters.offer === offerFilter
-      const matchesPrice = priceFilter === 'all' || Number(item.price.slice(1)) < Number(priceFilter)
+      const matchesPrice = priceFilter === 'all' || getPriceValue(item.price) < Number(priceFilter)
       const matchesCollection = collectionFilter === 'all' || item.filters.collection === collectionFilter
       const itemTime = Number.parseFloat(String(item.time))
       const matchesTime = timeRange === 'all' || (() => {
@@ -145,8 +165,8 @@ const Menu = () => {
     })
 
     return [...matchingItems].sort((firstItem, secondItem) => {
-      if (sortBy === 'price-low') return Number(firstItem.price.slice(1)) - Number(secondItem.price.slice(1))
-      if (sortBy === 'price-high') return Number(secondItem.price.slice(1)) - Number(firstItem.price.slice(1))
+      if (sortBy === 'price-low') return getPriceValue(firstItem.price) - getPriceValue(secondItem.price)
+      if (sortBy === 'price-high') return getPriceValue(secondItem.price) - getPriceValue(firstItem.price)
       if (sortBy === 'rating-desc') return Number(secondItem.rating) - Number(firstItem.rating)
       return String(firstItem.id).localeCompare(String(secondItem.id))
     })

@@ -4,9 +4,9 @@ import './LoginSignup.css'
 
 const API_URL = process.env.REACT_APP_API_URL || 'https://coffee-shot-production.up.railway.app/api'
 
-const LoginSignup = () => {
+const LoginSignup = ({ initialMode = 'login' }) => {
   const navigate = useNavigate()
-  const [isSignup, setIsSignup] = useState(false)
+  const [isSignup, setIsSignup] = useState(initialMode === 'signup')
   const [formData, setFormData] = useState({
     name: '',
     email: '',

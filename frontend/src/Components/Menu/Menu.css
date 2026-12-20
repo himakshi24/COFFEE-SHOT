@@ -90,6 +90,8 @@
 .menu-card-body { padding: 18px 18px 17px; }
 .menu-card-heading { align-items: start; display: flex; gap: 15px; justify-content: space-between; }
 .menu-card h3 { font-family: 'Playfair Display', Georgia, serif; font-size: 22px; font-weight: 600; line-height: 1.05; margin: 0; }
+.menu-card-prices { align-items: end; display: flex; flex-direction: column; gap: 3px; }
+.menu-card-prices del { color: var(--muted); font-size: 10px; white-space: nowrap; }
 .menu-card-heading strong { color: var(--tomato); font-size: 14px; white-space: nowrap; }
 .menu-card-body > p { color: var(--muted); font-size: 12px; line-height: 1.55; margin: 12px 0 18px; }
 .menu-card-meta { align-items: center; border-top: 1px solid var(--line); color: var(--muted); display: flex; font-size: 10px; gap: 10px; justify-content: space-between; padding-top: 13px; }

@@ -3,6 +3,7 @@ const { after, before, test } = require('node:test');
 const User = require('../models/User');
 const Order = require('../models/Order');
 const MenuItem = require('../models/MenuItem');
+const Offer = require('../models/Offer');
 const orderRoutes = require('../routes/orderRoutes');
 const {
   closeServer,
@@ -31,10 +32,12 @@ const originals = {
   orderFindOneAndDelete: Order.findOneAndDelete,
   orderCreate: Order.create,
   menuItemFind: MenuItem.find,
+  offerFind: Offer.find,
 };
 
 before(async () => {
   User.findById = (id) => queryResult(users.get(String(id)));
+  Offer.find = async () => [];
   ({ server, baseUrl } = await startServer(app));
 });
 
@@ -46,6 +49,7 @@ after(async () => {
   Order.findOneAndDelete = originals.orderFindOneAndDelete;
   Order.create = originals.orderCreate;
   MenuItem.find = originals.menuItemFind;
+  Offer.find = originals.offerFind;
 });
 
 test('only admins can list or update orders', async (t) => {
@@ -132,6 +136,71 @@ test('guest order placement uses canonical menu data and server-controlled statu
   ]);
 });
 
+test('customer website orders use the best active item offer and ignore client prices', async () => {
+  let createdOrder;
+  const now = Date.now();
+  const candidates = [
+    { menuItemId: 'item-1', title: '10% off', discountPercent: 10, isActive: true, validUntil: new Date(now + 60000) },
+    { menuItemId: 'item-1', title: '20% off', discountPercent: 20, isActive: true, validUntil: new Date(now + 60000) },
+    { menuItemId: 'item-1', title: 'Expired offer', discountPercent: 90, isActive: true, validUntil: new Date(now - 60000) },
+    { menuItemId: 'item-1', title: 'Inactive offer', discountPercent: 80, isActive: false, validUntil: new Date(now + 60000) },
+    { menuItemId: 'item-2', title: 'Unrelated offer', discountPercent: 50, isActive: true, validUntil: new Date(now + 60000) },
+  ];
+  MenuItem.find = async () => menuItems;
+  Offer.find = async (query) => candidates.filter((offer) => (
+    query.menuItemId.$in.includes(offer.menuItemId)
+    && offer.isActive
+    && offer.validUntil >= query.validUntil.$gte
+  ));
+  Order.find = () => queryResult([]);
+  Order.create = async (input) => {
+    createdOrder = input;
+    return input;
+  };
+
+  const response = await request(baseUrl, 'POST', '/api/orders', {
+    body: {
+      items: [{ itemId: 'item-1', name: 'Fake Latte', price: 999, quantity: 2 }],
+    },
+  });
+
+  assert.equal(response.status, 201);
+  assert.equal(createdOrder.totalAmount, 7.2);
+  assert.deepEqual(createdOrder.items[0], {
+    itemId: 'item-1',
+    name: 'Latte',
+    price: 3.6,
+    quantity: 2,
+    image: '/latte.jpg',
+    originalPrice: 4.5,
+    discountPercent: 20,
+  });
+});
+
+test('POS orders keep menu prices and do not apply customer website offers', async () => {
+  let createdOrder;
+  MenuItem.find = async () => menuItems;
+  Offer.find = async () => {
+    throw new Error('POS order validation should not query customer offers.');
+  };
+  Order.find = () => queryResult([]);
+  Order.create = async (input) => {
+    createdOrder = input;
+    return input;
+  };
+
+  const response = await request(baseUrl, 'POST', '/api/orders', {
+    body: {
+      registerId: '123e4567-e89b-12d3-a456-426614174000',
+      items: [{ itemId: 'item-1', price: 999, quantity: 1 }],
+    },
+  });
+
+  assert.equal(response.status, 201);
+  assert.equal(createdOrder.totalAmount, 4.5);
+  assert.equal(createdOrder.items[0].discountPercent, undefined);
+});
+
 test('public table availability excludes reserved tables without returning order details', async (t) => {
   Order.find = () => queryResult([
     {
@@ -167,6 +236,7 @@ test('public table availability excludes reserved tables without returning order
 
 test('guest orders cannot claim a table that is already reserved', async () => {
   MenuItem.find = async () => menuItems;
+  Offer.find = async () => [];
   Order.find = () => queryResult([{
     status: 'placed',
     tableNumber: '4',
@@ -616,10 +686,70 @@ test('POS order routes scope, update, and delete register orders', async (t) => 
     assert.equal(response.status, 200);
     assert.equal(order.status, 'ready');
 
+    const unpaidPickupResponse = await request(baseUrl, 'PATCH', '/api/orders/pos/pos-order-id/status', {
+      body: { registerId, status: 'completed' },
+    });
+    assert.equal(unpaidPickupResponse.status, 400);
+    assert.equal(order.status, 'ready');
+
     const wrongRegisterResponse = await request(baseUrl, 'PATCH', '/api/orders/pos/pos-order-id/status', {
       body: { registerId: '11111111-1111-4111-8111-111111111111', status: 'completed' },
     });
     assert.equal(wrongRegisterResponse.status, 404);
+  });
+
+  await t.test('settles a register order with payment details and validates split totals', async () => {
+    order.status = 'ready';
+    order.paymentStatus = 'unpaid';
+    order.paymentMethod = null;
+    order.paymentSplits = [];
+    order.settledAt = null;
+    Order.findById = async () => order;
+
+    const response = await request(baseUrl, 'POST', '/api/orders/pos/pos-order-id/settle', {
+      body: {
+        registerId,
+        paymentMethod: 'split',
+        paymentSplits: [
+          { paymentMethod: 'cash', amount: 5 },
+          { paymentMethod: 'upi', amount: 6 },
+        ],
+      },
+    });
+    assert.equal(response.status, 200);
+    assert.equal(order.status, 'completed');
+    assert.equal(order.paymentStatus, 'paid');
+    assert.equal(order.paymentMethod, 'split');
+    assert.deepEqual(order.paymentSplits, [
+      { paymentMethod: 'cash', amount: 5 },
+      { paymentMethod: 'upi', amount: 6 },
+    ]);
+    assert.ok(order.settledAt instanceof Date);
+
+    const duplicateSettlementResponse = await request(baseUrl, 'POST', '/api/orders/pos/pos-order-id/settle', {
+      body: { registerId, paymentMethod: 'cash' },
+    });
+    assert.equal(duplicateSettlementResponse.status, 409);
+
+    order.status = 'ready';
+    order.paymentStatus = 'unpaid';
+    order.paymentMethod = null;
+    order.paymentSplits = [];
+    order.settledAt = null;
+    const invalidSplitResponse = await request(baseUrl, 'POST', '/api/orders/pos/pos-order-id/settle', {
+      body: {
+        registerId,
+        paymentMethod: 'split',
+        paymentSplits: [
+          { paymentMethod: 'cash', amount: 5 },
+          { paymentMethod: 'upi', amount: 5 },
+        ],
+      },
+    });
+    assert.equal(invalidSplitResponse.status, 400);
+    assert.equal(order.status, 'ready');
+    assert.equal(order.paymentStatus, 'unpaid');
+    assert.equal(order.settledAt, null);
   });
 
   await t.test('updates the payment method on a completed order', async () => {

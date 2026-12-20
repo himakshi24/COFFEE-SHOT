@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const MenuItem = require('../models/MenuItem');
-const Offer = require('../models/Offer');
+const getActiveMenuOffers = require('../utils/getActiveMenuOffers');
 const { protect, adminOnly } = require('../middleware/authMiddleware');
 
 /**
@@ -43,26 +43,19 @@ const { protect, adminOnly } = require('../middleware/authMiddleware');
 router.get('/', async (req, res) => {
   try {
     const items = await MenuItem.find().sort({ createdAt: -1 });
-    const activeOffers = items.length
-      ? await Offer.find({
-        menuItemId: { $in: items.map((item) => item._id) },
-        isActive: true,
-        validUntil: { $gte: new Date() },
-      }).select('title discountPercent menuItemId')
-      : [];
-    const offerByItemId = new Map(
-      activeOffers.map((offer) => [String(offer.menuItemId), {
-        id: offer._id,
-        title: offer.title,
-        discountPercent: offer.discountPercent,
-      }])
-    );
+    const offersByItemId = await getActiveMenuOffers(items.map((item) => item._id));
 
     res.status(200).json({
       success: true,
       data: items.map((item) => ({
         ...item.toObject(),
-        menuOffer: offerByItemId.get(String(item._id)) || null,
+        menuOffer: offersByItemId.has(String(item._id))
+          ? {
+            id: offersByItemId.get(String(item._id))._id,
+            title: offersByItemId.get(String(item._id)).title,
+            discountPercent: offersByItemId.get(String(item._id)).discountPercent,
+          }
+          : null,
       })),
     });
   } catch (error) {

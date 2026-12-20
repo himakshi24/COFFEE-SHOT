@@ -63,7 +63,7 @@
  *                       type: string
  *     responses:
  *       201:
- *         description: Order placed successfully; item prices are resolved from the menu
+ *          description: Order placed successfully; customer website orders apply valid item-specific offers to menu prices
  * /api/orders/available-tables:
  *   get:
  *     summary: Get table numbers that are not currently reserved
@@ -179,6 +179,36 @@
  * /api/orders/pos/{id}/status:
  *   patch:
  *     summary: Update the pickup status of a POS order
+ * /api/orders/pos/{id}/settle:
+ *   post:
+ *     summary: Record payment and complete a POS order
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [registerId, paymentMethod]
+ *             properties:
+ *               registerId:
+ *                 type: string
+ *               paymentMethod:
+ *                 type: string
+ *                 enum: [cash, upi, split]
+ *               paymentSplits:
+ *                 type: array
+ *                 items:
+ *                   type: object
+ *                   required: [paymentMethod, amount]
+ *                   properties:
+ *                     paymentMethod:
+ *                       type: string
+ *                       enum: [cash, upi]
+ *                     amount:
+ *                       type: number
+ *     responses:
+ *       200:
+ *         description: Payment recorded and order marked completed
  * /api/orders/pos/{id}/payment-method:
  *   patch:
  *     summary: Update the payment method of a completed POS order
@@ -260,6 +290,7 @@ const express = require('express');
 const router = express.Router();
 const Order = require('../models/Order');
 const MenuItem = require('../models/MenuItem');
+const getActiveMenuOffers = require('../utils/getActiveMenuOffers');
 const { protect, adminOnly } = require('../middleware/authMiddleware');
 const paymentMethods = new Set(['cash', 'upi']);
 const registerIdPattern = /^[a-f0-9-]{36}$/i;
@@ -294,7 +325,7 @@ const getReservedTableNumbers = async (exceptOrderId) => {
   return reserved;
 };
 
-const validateOrderItems = async (items) => {
+const validateOrderItems = async (items, { applyMenuOffers = false } = {}) => {
   if (!Array.isArray(items) || items.length === 0) {
     const error = new Error('At least one menu item is required to create an order.');
     error.statusCode = 400;
@@ -317,10 +348,24 @@ const validateOrderItems = async (items) => {
     throw error;
   }
 
+  const offersByItemId = applyMenuOffers
+    ? await getActiveMenuOffers([...menuItemsById.keys()])
+    : new Map();
+
   const normalizedItems = items.map((item, index) => {
     const menuItem = menuItemsById.get(itemIds[index]);
     const quantity = Number(item.quantity);
-    const price = Number(menuItem.price);
+    const originalPrice = Number(menuItem.price);
+    const offer = offersByItemId.get(itemIds[index]);
+    const requestedDiscount = Number(offer && offer.discountPercent);
+    const discountPercent = Number.isFinite(requestedDiscount)
+      && requestedDiscount >= 1
+      && requestedDiscount <= 100
+      ? requestedDiscount
+      : 0;
+    const price = discountPercent
+      ? Math.round(originalPrice * (100 - discountPercent)) / 100
+      : originalPrice;
 
     if (menuItem.isAvailable === false || !Number.isInteger(quantity) || quantity < 1) {
       throw new Error('Order items must be available and have a positive whole-number quantity.');
@@ -336,12 +381,16 @@ const validateOrderItems = async (items) => {
       price,
       quantity,
       image: menuItem.image || '',
+      ...(discountPercent ? { originalPrice, discountPercent } : {}),
     };
   });
 
   return {
     items: normalizedItems,
-    totalAmount: normalizedItems.reduce((total, item) => total + item.price * item.quantity, 0),
+    totalAmount: normalizedItems.reduce(
+      (total, item) => total + Math.round(item.price * 100) * item.quantity,
+      0
+    ) / 100,
   };
 };
 
@@ -475,10 +524,99 @@ router.patch('/pos/:id/status', async (req, res) => {
     if (!order || order.registerId !== registerId || !['placed', 'preparing', 'ready'].includes(order.status)) {
       return res.status(404).json({ success: false, message: 'Active order not found.' });
     }
+    if (status === 'completed' && order.paymentStatus !== 'paid') {
+      return res.status(400).json({
+        success: false,
+        message: 'Record payment before marking this order as picked up.',
+      });
+    }
 
     order.status = status;
     await order.save();
     return res.status(200).json({ success: true, message: 'Order status updated.', data: order });
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+});
+
+router.post('/pos/:id/settle', async (req, res) => {
+  const { registerId, paymentMethod, paymentSplits = [] } = req.body;
+  if (!validateRegisterId(registerId)) {
+    return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
+  }
+  const isSplitPayment = paymentMethod === 'split';
+  if (!paymentMethods.has(paymentMethod) && !isSplitPayment) {
+    return res.status(400).json({ success: false, message: 'Payment method must be cash, upi, or split.' });
+  }
+  if (!Array.isArray(paymentSplits)) {
+    return res.status(400).json({ success: false, message: 'Payment splits must be an array.' });
+  }
+  if (
+    (isSplitPayment && paymentSplits.length !== 2)
+    || (!isSplitPayment && paymentSplits.length > 0)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: isSplitPayment
+        ? 'Split payment must contain exactly two payment entries.'
+        : 'Payment splits can only be sent with the split payment method.',
+    });
+  }
+
+  const normalizedPaymentSplits = isSplitPayment
+    ? paymentSplits.map((split) => ({
+      paymentMethod: split && split.paymentMethod,
+      amount: Number(split && split.amount),
+    }))
+    : [];
+  if (
+    isSplitPayment
+    && normalizedPaymentSplits.some((split) => (
+      !paymentMethods.has(split.paymentMethod)
+      || !Number.isFinite(split.amount)
+      || split.amount <= 0
+      || Math.abs(split.amount * 100 - Math.round(split.amount * 100)) > 1e-8
+    ))
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Each split payment needs a valid cash or upi method and a positive amount with up to two decimals.',
+    });
+  }
+
+  try {
+    const order = await Order.findById(req.params.id);
+    if (
+      !order
+      || order.registerId !== registerId
+      || !['placed', 'preparing', 'ready', 'completed'].includes(order.status)
+    ) {
+      return res.status(404).json({ success: false, message: 'Settleable order not found.' });
+    }
+    if (order.paymentStatus === 'paid') {
+      return res.status(409).json({ success: false, message: 'This order is already paid.' });
+    }
+
+    if (
+      isSplitPayment
+      && normalizedPaymentSplits.reduce(
+        (sum, split) => sum + Math.round(split.amount * 100),
+        0
+      ) !== Math.round(order.totalAmount * 100)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Split payment amounts must equal the order total.',
+      });
+    }
+
+    order.status = 'completed';
+    order.paymentStatus = 'paid';
+    order.paymentMethod = paymentMethod;
+    order.paymentSplits = normalizedPaymentSplits;
+    order.settledAt = new Date();
+    await order.save();
+    return res.status(200).json({ success: true, message: 'Order settled successfully.', data: order });
   } catch (error) {
     return res.status(400).json({ success: false, message: error.message });
   }
@@ -773,7 +911,7 @@ router.post('/', async (req, res) => {
     if (registerId && !validateRegisterId(registerId)) {
       return res.status(400).json({ success: false, message: 'A valid register ID is required.' });
     }
-    const validatedOrder = await validateOrderItems(items);
+    const validatedOrder = await validateOrderItems(items, { applyMenuOffers: !registerId });
     const normalizedTableNumber = String(tableNumber || '').trim().slice(0, 30);
     const requestedTables = getTableNumbers(normalizedTableNumber);
     if (requestedTables.length) {

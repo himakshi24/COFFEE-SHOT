@@ -14,22 +14,40 @@ const phoneCountryCodes = [
   { value: '+65', label: 'Singapore (+65)' },
 ]
 
-const normalizeMenuItem = (item) => ({
-  id: item._id || item.id,
-  name: item.name,
-  category: item.category || 'Menu',
-  description: item.description,
-  price: `₹${Number(item.price || 0)}`,
-  time: item.time || '15 min',
-  rating: String(item.rating || '4.5'),
-  image: item.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=1500&q=85',
-  recommended: Boolean(item.recommended),
-  filters: {
-    vegetarian: item.vegetarian ?? true,
-    offer: item.offer || 'deal-of-the-day',
-    collection: item.collection || 'new-to-you',
-  },
-})
+const formatPrice = (price) => new Intl.NumberFormat('en-IN', {
+  maximumFractionDigits: 2,
+}).format(Number(price) || 0)
+
+const normalizeMenuItem = (item) => {
+  const originalPrice = Number(item.price || 0)
+  const requestedDiscount = Number(item.menuOffer?.discountPercent || 0)
+  const discountPercent = requestedDiscount >= 1 && requestedDiscount <= 100
+    ? requestedDiscount
+    : 0
+  const price = discountPercent
+    ? Math.round(originalPrice * (100 - discountPercent)) / 100
+    : originalPrice
+
+  return {
+    id: item._id || item.id,
+    name: item.name,
+    category: item.category || 'Menu',
+    description: item.description,
+    price: `₹${formatPrice(price)}`,
+    originalPrice,
+    discountPercent,
+    offerTitle: item.menuOffer?.title || '',
+    time: item.time || '15 min',
+    rating: String(item.rating || '4.5'),
+    image: item.image || 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?auto=format&fit=crop&w=1500&q=85',
+    recommended: Boolean(item.recommended),
+    filters: {
+      vegetarian: item.vegetarian ?? true,
+      offer: item.offer || 'deal-of-the-day',
+      collection: item.collection || 'new-to-you',
+    },
+  }
+}
 
 const getPriceValue = (price) => Number(String(price).replace(/[^0-9.]/g, ''))
 const getInitialPhoneDetails = (phone) => {
@@ -167,6 +185,10 @@ const Description = () => {
           ? data.data.filter((item) => item.isAvailable !== false).map(normalizeMenuItem)
           : []
         setMenuList(normalized)
+        setCartItems((currentItems) => currentItems.map((cartItem) => {
+          const currentItem = normalized.find((item) => String(item.id) === String(cartItem.id))
+          return currentItem ? { ...currentItem, quantity: cartItem.quantity } : cartItem
+        }))
 
         const selectedItem = itemId
           ? normalized.find((item) => String(item.id) === itemId) || null
@@ -253,7 +275,15 @@ const Description = () => {
       .filter((item) => item.quantity > 0))
   }
 
-  const cartTotal = cartItems.reduce((total, item) => total + getPriceValue(item.price) * item.quantity, 0)
+  const cartTotal = cartItems.reduce(
+    (total, item) => total + Math.round(getPriceValue(item.price) * 100) * item.quantity,
+    0
+  ) / 100
+  const cartOriginalTotal = cartItems.reduce(
+    (total, item) => total + Math.round(Number(item.originalPrice ?? getPriceValue(item.price)) * 100) * item.quantity,
+    0
+  ) / 100
+  const cartSavings = Math.max(0, cartOriginalTotal - cartTotal)
   const cartCount = cartItems.reduce((total, item) => total + item.quantity, 0)
   const cartServingTime = cartItems.reduce(
     (total, item) => total + getServingTimeInMinutes(item.time) * item.quantity,
@@ -307,7 +337,9 @@ const Description = () => {
       setCartItems([])
       setCustomerDetails((current) => ({ ...current, tableNumber: '' }))
       setTableAvailabilityRefresh((current) => current + 1)
-      setOrderConfirmation('Your order has been sent to CoffeeShot. The team can view your order and contact details in Online Orders.')
+      const orderTotal = Number(data?.data?.totalAmount)
+      const totalMessage = Number.isFinite(orderTotal) ? ` Order total: ₹${formatPrice(orderTotal)}.` : ''
+      setOrderConfirmation(`Your order has been sent to CoffeeShot.${totalMessage} The team can view your order and contact details in Online Orders.`)
       return data
     } catch (error) {
       console.error('Failed to place order:', error)
@@ -447,7 +479,17 @@ const Description = () => {
           <div className="description-product-rating"><span aria-hidden="true">★</span> {descriptionItem.rating} <span>({reviews.length} reviews)</span></div>
           <p className="description-product-text">{descriptionItem.description}</p>
           <div className="description-product-details">
-            <strong>{descriptionItem.price}</strong>
+            <div className="description-product-price">
+              {descriptionItem.discountPercent > 0 ? (
+                <>
+                  <del>₹{formatPrice(descriptionItem.originalPrice)}</del>
+                  <strong>{descriptionItem.price}</strong>
+                  <small>{descriptionItem.offerTitle || 'Special offer'} · {descriptionItem.discountPercent}% OFF</small>
+                </>
+              ) : (
+                <strong>{descriptionItem.price}</strong>
+              )}
+            </div>
             <span>{descriptionItem.time} to serve in dining</span>
           </div>
           <div className="description-product-actions">
@@ -465,8 +507,9 @@ const Description = () => {
               <p className="description-eyebrow">Your table order</p>
               <h2 id="cart-title">Cart <span>{cartCount} item{cartCount === 1 ? '' : 's'}</span></h2>
               <p className="description-cart-serving-time">Estimated serving time: <strong>{cartServingTime} min</strong></p>
+              {cartSavings > 0 && <p className="description-cart-savings">Offer savings: <strong>₹{formatPrice(cartSavings)}</strong></p>}
             </div>
-            <strong className="description-cart-total">₹{cartTotal}</strong>
+            <strong className="description-cart-total">₹{formatPrice(cartTotal)}</strong>
           </div>
           <div className="description-cart-items">
             {cartItems.map((item) => (
@@ -474,14 +517,21 @@ const Description = () => {
                 <img src={item.image} alt={item.name} />
                 <div className="description-cart-item-copy">
                   <h3>{item.name}</h3>
-                  <span>{item.price} each</span>
+                  {item.discountPercent > 0 ? (
+                    <div className="description-cart-item-discount">
+                      <del>₹{formatPrice(item.originalPrice)} each</del>
+                      <span>{item.price} each · {item.discountPercent}% off</span>
+                    </div>
+                  ) : (
+                    <span>{item.price} each</span>
+                  )}
                 </div>
                 <div className="description-quantity" aria-label={`Quantity for ${item.name}`}>
                   <button type="button" aria-label={`Remove one ${item.name}`} onClick={() => changeQuantity(item.id, -1)}>-</button>
                   <strong>{item.quantity}</strong>
                   <button type="button" aria-label={`Add one ${item.name}`} onClick={() => changeQuantity(item.id, 1)}>+</button>
                 </div>
-                <strong className="description-cart-item-price">₹{getPriceValue(item.price) * item.quantity}</strong>
+                <strong className="description-cart-item-price">₹{formatPrice(getPriceValue(item.price) * item.quantity)}</strong>
               </article>
             ))}
           </div>
@@ -614,9 +664,9 @@ const Description = () => {
       )}
 
       {cartItems.length > 0 && (
-        <button className="description-cart-tab" type="button" onClick={showCart} aria-label={`View cart, ${cartCount} items, total ₹${cartTotal}`}>
+        <button className="description-cart-tab" type="button" onClick={showCart} aria-label={`View cart, ${cartCount} items, total ₹${formatPrice(cartTotal)}`}>
           <span>{cartCount} item{cartCount === 1 ? '' : 's'} in cart</span>
-          <strong>₹{cartTotal}</strong>
+          <strong>₹{formatPrice(cartTotal)}</strong>
           <span>View cart <span aria-hidden="true">→</span></span>
         </button>
       )}

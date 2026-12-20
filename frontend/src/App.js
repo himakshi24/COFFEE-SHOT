@@ -22,7 +22,7 @@ function AppLayout() {
 
   return (
     <div>
-      {pathname !== '/login' && <Navbar/>}
+      {!['/login', '/signup'].includes(pathname) && <Navbar/>}
       <Routes>
         <Route path='/' element={<Home />} />
         <Route path='menu' element={<MenuPage />} />
@@ -33,6 +33,7 @@ function AppLayout() {
         <Route path='launch' element={<LaunchPage />} />
         <Route path='contact' element={<Contact />} />
         <Route path='/login' element={<Login />} />
+        <Route path='/signup' element={<Login initialMode='signup' />} />
       </Routes>
     </div>
   );

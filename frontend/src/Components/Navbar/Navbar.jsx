@@ -6,12 +6,6 @@ import { Link, useLocation } from 'react-router-dom'
 const Navbar = () => {
   const { pathname } = useLocation()
   const activeMenu = pathname === '/' ? 'home' : pathname.slice(1)
-  let user = null
-  try {
-    user = JSON.parse(localStorage.getItem('user') || 'null')
-  } catch (error) {
-    console.error('Failed to read signed-in user:', error)
-  }
 
   return (
     <div>
@@ -27,9 +21,7 @@ const Navbar = () => {
           <li><Link style={{ textDecoration: 'none' }} to = '/contact'>Contact</Link>{activeMenu === 'contact' ? <hr/> : <></>}</li>
         </ul>
         <div className="nav-login-cart">
-          {user?.role === 'admin'
-            ? <Link to='/admin/menu'><button>Manage menu</button></Link>
-            : <Link to='/login'><button>Login</button></Link>}
+          <Link to='/signup'><button type="button">Sign up</button></Link>
         </div>
       </div>
     </div>
